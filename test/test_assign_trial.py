@@ -6,6 +6,8 @@ from projectapp.assign_trial import (
     is_dirty,
     start_trial,
     trial_project,
+    trials_hidden_ids,
+    trials_project,
 )
 from projectapp.models import (
     Assignee,
@@ -149,3 +151,44 @@ def test_cell_plan_covers_the_task_span_and_the_defined_weeks() -> None:
         )
         is None
     )
+
+
+def chain_project() -> Project:
+    return Project(
+        "demo",
+        base_date=date(2026, 10, 5),
+        members=[Member("田中", 1.0)],
+        sections=[],
+        tasks=[
+            Task("前", id="p", effort_hours=8.0),
+            Task("一", id="a", predecessors=["p"]),
+            Task("二", id="b", predecessors=["a"]),
+            Task("別", id="c"),
+        ],
+    )
+
+
+def test_trials_project_holds_every_trial_task_and_their_predecessors_once() -> None:
+    base = chain_project()
+    tasks = base.task_map()
+    trials = [start_trial(tasks["a"]), start_trial(tasks["b"])]
+    copy = trials_project(base, trials)
+    ids = sorted(t.id for t in copy.all_tasks())
+    assert ids == ["a", "b", "p"]  # a は試算でもあり b の先行でもあるが、1 件だけ
+    assert trials_hidden_ids(base, trials) == frozenset({"p"})
+    assert sorted(t.id for t in base.all_tasks()) == ["a", "b", "c", "p"]
+
+
+def test_trials_project_uses_each_trials_copy_not_the_originals() -> None:
+    base = chain_project()
+    trial = start_trial(base.task_map()["a"])
+    trial.task.assignees = [Assignee("田中")]
+    copy = trials_project(base, [trial])
+    assert [x.name for x in copy.task_map()["a"].assignees] == ["田中"]
+    assert base.task_map()["a"].assignees == []
+
+
+def test_trial_project_is_the_single_trial_case_of_trials_project() -> None:
+    base = chain_project()
+    trial = start_trial(base.task_map()["b"])
+    assert trial_project(base, trial) == trials_project(base, [trial])
