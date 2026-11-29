@@ -208,3 +208,30 @@ async def test_bulk_menu_parts_are_hidden_with_display_none_and_keep_no_stale_la
     chart.open_menu((), 0)
     assert "display" not in chart.bulk_delete_item._style
     assert chart.bulk_delete_label.text == "選択中 1 件を削除"
+
+
+async def test_assign_on_a_selected_row_sends_the_whole_selection(user: User) -> None:
+    charts, recorder = mount_chart(bulk_project())
+    await user.open("/")
+    chart = charts[0]
+    chart.clicked_task("top", {"ctrl": True})
+    chart.clicked_task("low", {"ctrl": True})
+    chart.open_menu((), 0)  # top は選択に入っている
+    assert chart.assign_label is not None
+    assert "選択中 2 件" in chart.assign_label.text
+    user.find(marker="context-assign").click()
+    (event,) = recorder.events
+    assert event[0] == "open_assign_selected"
+    assert set(event[1][0]) == {"top", "low"}
+
+
+async def test_assign_on_an_unselected_row_acts_on_that_row_only(user: User) -> None:
+    charts, recorder = mount_chart(bulk_project())
+    await user.open("/")
+    chart = charts[0]
+    chart.clicked_task("top", {"ctrl": True})
+    chart.open_menu((0,), 3)  # 選択に入っていない行
+    assert chart.assign_label is not None and chart.assign_label.text == "アサイン..."
+    user.find(marker="context-assign").click()
+    assert [e[0] for e in recorder.events] == ["open_assign"]
+    assert chart.bulk.ids == {"top"}  # 選択はそのまま

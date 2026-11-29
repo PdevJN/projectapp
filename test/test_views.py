@@ -10152,3 +10152,16 @@ async def test_confirming_skips_unchanged_tasks_and_a_vanished_one(
     user.find(marker="assign-confirm").click()
     await user.should_see("変わったため")
     assert len(view.history.undo_stack) == steps  # 反映できたものがないので積まない
+
+
+async def test_the_gantt_assign_action_opens_the_screen_with_every_selected_task(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    second = Task("二つ目", id="second-task")
+    view.project.tasks.append(second)
+    first = view.project.tasks[0]
+    view.gantt.actions.open_assign_selected([first.id, second.id])
+    await user.should_see(marker="assign-screen")
+    assert view.assign_screen is not None
+    assert list(view.assign_screen.trials) == [first.id, second.id]

@@ -673,6 +673,7 @@ class MainView:
                 pick_trial=self.pick_trial,
                 edit_progress=self.edit_progress,
                 open_assign=self.open_assign_at,
+                open_assign_selected=self.open_assign_screen,
                 add_extra_effort=self.add_extra_effort,
                 open_note=self.open_note,
                 note_html=self.note_html,

@@ -145,6 +145,9 @@ class Recorder:
             open_assign=lambda path, ti: self.events.append(
                 ("open_assign", (path, ti))
             ),
+            open_assign_selected=lambda ids: self.events.append(
+                ("open_assign_selected", (ids,))
+            ),
             add_extra_effort=lambda path, ti: self.events.append(
                 ("add_extra_effort", (path, ti))
             ),
