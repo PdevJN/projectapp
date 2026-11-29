@@ -60,7 +60,9 @@ from projectapp.assign_trial import (
     is_dirty,
     start_trial,
     team_groups,
+    trials_assignee_names,
     trials_hidden_ids,
+    trials_load_period,
     trials_project,
 )
 from projectapp.avatar import avatar
@@ -667,21 +669,15 @@ class AssignScreen:
         return loaded
 
     def load_period(self) -> Period | None:
-        """割り当ての行のセルが覆う日付(原点から週数ぶん)。開始日がなければ None。"""
-        if self.plan is None:
-            return None
-        weeks = max(self.plan.weeks, len(self.trial.task.weekly_crew))
-        return Period(
-            self.plan.origin,
-            self.plan.origin + timedelta(days=WEEK_DAYS * weeks - 1),
-        )
+        """全タスクの割り当ての行のセルが覆う日付の和集合。どれにも開始日がなければ None。"""
+        return trials_load_period(self.trials, self.plans)
 
     def render_load(self) -> None:
         """担当メンバーのトグルと、メンバーごとの日ごとの負荷の棒を描き直す。閉じている間は描かない。"""
         if self.load_box is None or not self.load_open:
             return
         self.load_box.clear()
-        names = [a.name for a in self.trial.task.assignees]
+        names = trials_assignee_names(self.trials.values())
         self.load_hidden &= set(names)
         period = self.load_period()
         with self.load_box:

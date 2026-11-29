@@ -729,6 +729,9 @@ class GanttActions:
     open_assign: Callable[[SectionPath, int], object] = lambda path, ti: (
         None
     )  # アサイン専用画面を開く(要望 168)
+    open_assign_selected: Callable[[list[str]], object] = lambda ids: (
+        None
+    )  # 選択中のタスクをまとめてアサイン専用画面で開く(要望 169)
     add_extra_effort: Callable[[SectionPath, int], object] = lambda path, ti: (
         None
     )  # 追加工数を足す
@@ -919,6 +922,7 @@ class GanttChart:
         )
         self.menu_target: tuple[SectionPath, int] | None = None  # メニューを開いた行
         self.assign_item: ui.menu_item | None = None  # 先頭の`アサイン...`
+        self.assign_label: ui.label | None = None  # 選択中は件数入りの文言に差し替える
         self.task_extra: Callable[[Task, list[Column], int], object] | None = (
             None  # 各ルートのタスク行の直後に呼ぶ(アサイン専用画面の割り当ての行。要望 168)
         )
@@ -2066,9 +2070,13 @@ class GanttChart:
             .props("no-parent-event")
             .classes("app-context-menu") as self.menu
         ):  # 親の右クリックでは開かない(行の右クリックだけ)
-            self.assign_item = ui.menu_item(
-                "アサイン...", on_click=act(lambda p, t: self.actions.open_assign(p, t))
-            ).mark("context-assign")  # メニューの先頭の項目(要望 168)
+            with ui.menu_item(on_click=self.assign_from_menu).mark(
+                "context-assign"
+            ) as self.assign_item:
+                with ui.item_section():
+                    self.assign_label = ui.label(
+                        "アサイン..."
+                    )  # メニューの先頭の項目(要望 168)
             with ui.menu_item(
                 on_click=lambda: self.actions.bulk_edit(self.selected_ids())
             ).mark("context-bulk-edit") as item:
@@ -2242,6 +2250,23 @@ class GanttChart:
             " }, true);"
         )
 
+    def assign_from_menu(self) -> None:
+        """右クリックしたタスクが選択に入っていれば、選択中をまとめて。入っていなければ、そのタスク 1 件(要望 169)。"""
+        if self.menu_target is None:
+            return
+        path, ti = self.menu_target
+        tasks = (
+            arrange.tasks_at(self.project, path)
+            if arrange.has_list(self.project, (path, 0))
+            else []
+        )
+        chosen = self.selected_ids()
+        clicked = tasks[ti] if ti < len(tasks) else None
+        if clicked is not None and clicked.id in chosen:
+            self.actions.open_assign_selected(chosen)
+        else:
+            self.actions.open_assign(path, ti)
+
     def open_menu(self, path: SectionPath, ti: int) -> None:
         """右クリックした行を覚え、分解できるかをメニューに反映する(メニュー自体はブラウザ側で開く)。"""
         self.menu_target = (path, ti)
@@ -2286,8 +2311,23 @@ class GanttChart:
                 add="" if can else "disable", remove="disable" if can else ""
             )
         target = tasks[ti] if ti < len(tasks) else None
+        if self.assign_item is not None:
+            if target is not None and target.id in chosen:
+                by_id = self.tasks_by_id
+                can_assign = any(
+                    (t := by_id.get(i)) is not None and is_assignable(t) for i in chosen
+                )
+                if self.assign_label is not None:
+                    self.assign_label.set_text(f"選択中 {len(chosen)} 件をアサイン...")
+            else:
+                can_assign = target is not None and is_assignable(target)
+                if self.assign_label is not None:
+                    self.assign_label.set_text("アサイン...")
+            self.assign_item.props(
+                add="" if can_assign else "disable",
+                remove="disable" if can_assign else "",
+            )
         for item, enabled in (
-            (self.assign_item, target is not None and is_assignable(target)),
             (
                 self.try_crew_item,
                 target is not None

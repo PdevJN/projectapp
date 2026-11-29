@@ -4,12 +4,14 @@
 `crew_trial.replace_task`で書き戻す。
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 
 from projectapp.crew_trial import replace_task
+from projectapp.daily_crew import WEEK_DAYS
+from projectapp.dashboard import Period
 from projectapp.models import MAX_WEEKS, Member, Project, Status, Task, TaskKind
 from projectapp.timeline import Schedule, effective_end, effective_start, week_count
 
@@ -130,3 +132,31 @@ def cell_plan(
     span = week_count(start, end) if end is not None and end > start else 1
     weeks = min(max(span, len(task.weekly_crew), 1), MAX_WEEKS)
     return CellPlan(start.date(), weeks)
+
+
+def trials_assignee_names(trials: Iterable[AssignTrial]) -> list[str]:
+    """負荷のトグルに出す、全試算の担当者(最初に出た順・重複なし)。"""
+    names: dict[str, None] = {}
+    for trial in trials:
+        for assignee in trial.task.assignees:
+            names.setdefault(assignee.name, None)
+    return list(names)
+
+
+def trials_load_period(
+    trials: Mapping[str, AssignTrial], plans: Mapping[str, CellPlan | None]
+) -> Period | None:
+    """負荷を数える期間: 全タスクの割り当ての行のセルが覆う日付の和集合。開始日のないタスクは数えない。"""
+    first: date | None = None
+    last: date | None = None
+    for tid, trial in trials.items():
+        plan = plans.get(tid)
+        if plan is None:
+            continue
+        weeks = max(plan.weeks, len(trial.task.weekly_crew))
+        end = plan.origin + timedelta(days=WEEK_DAYS * weeks - 1)
+        first = plan.origin if first is None else min(first, plan.origin)
+        last = end if last is None else max(last, end)
+    if first is None or last is None:
+        return None
+    return Period(first, last)
