@@ -141,6 +141,8 @@ def mount(
     try_changes: list[tuple[tuple[str, ...], tuple[str, ...]]] | None = None,
     assign_screens: list[str] | None = None,
     assignable: Callable[[str], bool] | None = None,
+    assign_lists: list[list[str]] | None = None,
+    assign_members: list[str] | None = None,
 ) -> tuple[list[DashboardView], list[int], list[PeriodKind]]:
     views: list[DashboardView] = []
     backs: list[int] = []
@@ -166,6 +168,10 @@ def mount(
             if assign_screens is not None
             else None,
             assignable=assignable,
+            on_assign_many=assign_lists.append if assign_lists is not None else None,
+            on_assign_member=assign_members.append
+            if assign_members is not None
+            else None,
         )
         views.append(view)
         view.build()
@@ -2903,3 +2909,36 @@ async def test_assign_menu_skips_an_empty_task_id(user: User) -> None:
     with ui.column() as box:
         views[0].assign_menu(box, "", "x-assign")  # 参照先のタスクは task_id が空
     await user.should_not_see(marker="x-assign")
+
+
+async def test_list_headings_get_an_assign_all_button(user: User) -> None:
+    lists: list[list[str]] = []
+    views, _, _ = mount(assign_lists=lists)
+    await user.open("/")
+    views[0].show(sample_with_task_ids(), PeriodKind.WEEK)
+    await user.should_see(marker="dashboard-due-0")
+    user.find(marker="dashboard-overdue-assign-all").click()
+    user.find(marker="dashboard-due-assign-all").click()
+    assert lists == [["o1"], ["d1"]]
+
+
+async def test_assign_all_passes_only_the_assignable_tasks(user: User) -> None:
+    lists: list[list[str]] = []
+    views, _, _ = mount(assign_lists=lists, assignable=lambda task_id: task_id == "d1")
+    await user.open("/")
+    views[0].show(sample_with_task_ids(), PeriodKind.WEEK)
+    await user.should_see(marker="dashboard-due-0")
+    await user.should_not_see(marker="dashboard-overdue-assign-all")  # 対象が 0 件
+    user.find(marker="dashboard-due-assign-all").click()
+    assert lists == [["d1"]]
+
+
+async def test_member_rows_get_an_assign_item_for_that_person(user: User) -> None:
+    members: list[str] = []
+    views, _, _ = mount(assign_members=members)
+    await user.open("/")
+    views[0].show(sample(), PeriodKind.WEEK)
+    await user.should_see(marker="dashboard-member-icon-田中")
+    user.find(marker="dashboard-member-assign-田中").click()
+    user.find(marker="dashboard-load-assign-田中").click()
+    assert members == ["田中", "田中"]
