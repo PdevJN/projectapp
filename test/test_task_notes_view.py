@@ -514,3 +514,87 @@ async def test_the_csv_import_tells_how_many_notes_could_not_be_written(
     with user.client:
         import_csv(view, "取り込み")
     await user.should_see("メモ 1 件を書けませんでした")
+
+
+async def test_saving_the_imported_project_then_opening_keeps_the_notes(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    with user.client:
+        import_csv(view, "取り込み")
+    task = view.project.all_tasks()[0]
+    with user.client:
+        assert view.save_as_new("正式名", lambda: view.new_project())
+    assert notes.load("正式名", task.id) == "<p>経緯</p>"
+    assert not notes.exists("取り込み")
+
+
+async def test_a_failed_copy_keeps_the_staged_notes(
+    user: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    with user.client:
+        import_csv(view, "取り込み")
+    staged = view.staged_notes
+    assert staged is not None
+    task = view.project.all_tasks()[0]
+    monkeypatch.setattr(notes, "copy_project", lambda *_: False)
+    with user.client:
+        assert view.save_as_new("正式名")
+    assert notes.load(staged, task.id) == "<p>経緯</p>"
+
+
+def test_copy_project_reports_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    notes.save("旧", "a1b2c3d4", "<p>x</p>")
+
+    def boom(*_: object, **__: object) -> None:
+        raise OSError("full")
+
+    monkeypatch.setattr(notes.shutil, "copytree", boom)
+    assert notes.copy_project("旧", "新") is False
+    assert notes.copy_project("ない", "新") is True
+
+
+async def test_drop_staged_notes_removes_the_folder_and_forgets_it(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    with user.client:
+        import_csv(view, "取り込み")
+    staged = view.staged_notes
+    assert staged is not None and notes.exists(staged)
+    view.drop_staged_notes()  # 終了時(app.on_shutdown)に呼ばれるもの
+    assert not notes.exists(staged)
+    assert view.staged_notes is None
+    view.drop_staged_notes()  # 二度呼んでも何も起きない
+
+
+async def test_free_notes_name_numbers_past_taken_names_and_trims_the_stem(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    notes.save("取り込み", "a1b2c3d4", "<p>a</p>")
+    assert view.free_notes_name("  取り込み  ") == "取り込み (2)"
+    notes.save("取り込み (2)", "a1b2c3d4", "<p>b</p>")
+    (tmp_path / "取り込み (3).json").write_text("{}", encoding="utf-8")
+    assert view.free_notes_name("取り込み") == "取り込み (4)"
+    assert view.free_notes_name("a/b") == "新規プロジェクト"
+
+
+async def test_renaming_the_unsaved_imported_project_refuses_when_notes_remain(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    with user.client:
+        import_csv(view, "取り込み")
+    staged = view.staged_notes
+    task = view.project.all_tasks()[0]
+    notes.save("改名", "a1b2c3d4", "<p>残り</p>")
+    with user.client:
+        assert not view.rename_project("改名")
+    assert view.staged_notes == staged
+    assert view.project.name == staged
+    assert notes.load(staged, task.id) == "<p>経緯</p>"
+    assert notes.load("改名", "a1b2c3d4") == "<p>残り</p>"
