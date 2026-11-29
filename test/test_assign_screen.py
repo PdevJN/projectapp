@@ -14,7 +14,7 @@ from projectapp.assign_screen import (
     row_height,
     select_on_active,
 )
-from projectapp.assign_trial import AssignTrial, is_dirty
+from projectapp.assign_trial import AssignTrial, cell_plan, is_dirty
 from projectapp.gantt import GanttActions, GanttChart
 from projectapp.models import Assignee, Member, Project, Task
 from projectapp.timeline import Scale
@@ -1500,3 +1500,38 @@ async def test_cancel_asks_when_any_one_task_changed(user: User) -> None:
     user.find(marker="assign-cancel").click()
     await user.should_see(marker="assign-discard")
     assert confirmed == []
+
+
+def chained_project() -> Project:
+    return Project(
+        "demo",
+        base_date=date(2026, 10, 5),
+        members=[Member("田中", 1.0), Member("鈴木", 1.0)],
+        tasks=[
+            Task(
+                "先行",
+                id="a",
+                planned_start=datetime(2026, 10, 6, 9),
+                effort_hours=13.0,
+                assignees=[Assignee("田中")],
+            ),
+            Task("後続", id="b", predecessors=["a"], effort_hours=13.0),
+        ],
+    )
+
+
+async def test_cell_origin_follows_a_predecessor_changed_in_the_same_screen(
+    user: User,
+) -> None:
+    project = chained_project()
+    screen = AssignScreen(project, project.tasks, {}, on_confirm=lambda _t: None)
+    first = screen.plans["b"]
+    assert first is not None
+    screen.trials[
+        "a"
+    ].task.effort_hours = 65.0  # 先行が長引くと、後続の開始も後ろへ動く
+    screen.refresh()
+    after = screen.plans["b"]
+    assert after is not None and after.origin > first.origin
+    expected = cell_plan(screen.trials_project(), screen.trials["b"].task, {})
+    assert after == expected

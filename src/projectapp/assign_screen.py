@@ -159,8 +159,11 @@ class AssignScreen:
         for item in items:  # 同じ id は 1 件にする
             self.trials.setdefault(item.id, start_trial(item))
         self.focus_id = items[0].id
+        joint = trials_project(
+            project, list(self.trials.values())
+        )  # 先行も試算を反映する
         self.plans: dict[str, CellPlan | None] = {
-            tid: cell_plan(project, trial.task, holidays)
+            tid: cell_plan(joint, trial.task, holidays)
             for tid, trial in self.trials.items()
         }
         self.title_label: ui.label | None = None
@@ -984,11 +987,11 @@ class AssignScreen:
     def refresh(self) -> None:
         """試算のタスクから複製を作り直し、チャート(棒・完了予定・警告)と割り当ての行を描き直す。"""
         # 率を下げると完了予定が後ろへ伸びるので、セルの週の数は試算の終了に合わせて取り直す(開始日がなければそのまま)
-        for tid, trial in self.trials.items():
-            self.plans[tid] = (
-                cell_plan(self.project, trial.task, self.holidays) or self.plans[tid]
-            )
         trial = self.trials_project()
+        for tid, entry in self.trials.items():
+            self.plans[tid] = (
+                cell_plan(trial, entry.task, self.holidays) or self.plans[tid]
+            )
         values = self.compare_values(trial)
         self.set_compare_marks(values)  # 描き直しの前に渡す
         if self.chart is not None:
