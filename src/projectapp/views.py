@@ -715,6 +715,7 @@ class MainView:
             assignable=self.is_assignable_task,
             on_assign_many=self.open_assign_screen,
             on_assign_member=self.open_assign_member,
+            member_assignable=lambda name: bool(self.member_assign_ids(name)),
             on_add_crew=self.add_crew_from_dashboard,
             on_rebalance=self.open_rebalance,
             actions=ViewActions(
@@ -1886,13 +1887,20 @@ class MainView:
 
     def open_assign_member(self, name: str) -> None:
         """メンバーのカード・担当の一覧の`この人のタスクをアサイン...`(要望 169 段階 4)。その人が担当で、アサインできるタスクをすべて渡す。"""
-        self.open_assign_screen(
-            [
-                task.id
-                for task in self.project.all_tasks()
-                if is_assignable(task) and name in task.assignee_names
-            ]
-        )
+        ids = self.member_assign_ids(name)
+        if not ids:
+            ui.notify(
+                f"{name} が担当で、アサインできるタスクはありません", type="warning"
+            )
+            return
+        self.open_assign_screen(ids)
+
+    def member_assign_ids(self, name: str) -> list[str]:
+        return [
+            task.id
+            for task in self.project.all_tasks()
+            if is_assignable(task) and name in task.assignee_names
+        ]
 
     def is_assignable_task(self, task_id: str) -> bool:
         task = self.project.task_map().get(task_id)

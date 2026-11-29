@@ -10202,3 +10202,11 @@ async def test_the_dashboard_list_button_opens_the_screen_with_the_whole_list(
     await user.should_see(marker="assign-screen")
     assert view.assign_screen is not None
     assert set(view.assign_screen.trials) <= set(due_ids)
+
+
+async def test_open_assign_member_without_tasks_does_not_open_the_screen(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    view.open_assign_member("いない人")
+    assert view.assign_screen is None

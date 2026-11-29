@@ -143,6 +143,7 @@ def mount(
     assignable: Callable[[str], bool] | None = None,
     assign_lists: list[list[str]] | None = None,
     assign_members: list[str] | None = None,
+    member_assignable: Callable[[str], bool] | None = None,
 ) -> tuple[list[DashboardView], list[int], list[PeriodKind]]:
     views: list[DashboardView] = []
     backs: list[int] = []
@@ -172,6 +173,7 @@ def mount(
             on_assign_member=assign_members.append
             if assign_members is not None
             else None,
+            member_assignable=member_assignable,
         )
         views.append(view)
         view.build()
@@ -2942,3 +2944,34 @@ async def test_member_rows_get_an_assign_item_for_that_person(user: User) -> Non
     user.find(marker="dashboard-member-assign-田中").click()
     user.find(marker="dashboard-load-assign-田中").click()
     assert members == ["田中", "田中"]
+
+
+async def test_start_delay_unassigned_and_warning_lists_get_assign_all(
+    user: User,
+) -> None:
+    lists: list[list[str]] = []
+    views, _, _ = mount(assign_lists=lists)
+    await user.open("/")
+    data = start_delay_sample(
+        StartDelayRow("設計", DelayKind.UNSTARTED, 5, ("田中",), task_id="s1")
+    )
+    data.progress.unassigned = [UnassignedTask("u1", "試験")]
+    data.progress.warning_tasks = [WarningTask("w1", "遅れ気味")]
+    views[0].show(data, PeriodKind.WEEK)
+    await user.should_see(marker="dashboard-start-delay-assign-all")
+    user.find(marker="dashboard-start-delay-assign-all").click()
+    user.find(marker="dashboard-unassigned-assign-all").click()
+    user.find(marker="dashboard-warning-assign-all").click()
+    assert lists == [["s1"], ["u1"], ["w1"]]
+
+
+async def test_member_without_assignable_tasks_gets_no_assign_item(user: User) -> None:
+    members: list[str] = []
+    views, _, _ = mount(
+        assign_members=members, member_assignable=lambda name: name != "田中"
+    )
+    await user.open("/")
+    views[0].show(sample(), PeriodKind.WEEK)
+    await user.should_see(marker="dashboard-member-icon-田中")
+    await user.should_not_see(marker="dashboard-member-assign-田中")
+    await user.should_not_see(marker="dashboard-load-assign-田中")

@@ -608,7 +608,11 @@ class DashboardView:
         assignable: Callable[[str], bool] | None = None,
         on_assign_many: Callable[[list[str]], object] | None = None,
         on_assign_member: Callable[[str], object] | None = None,
+        member_assignable: Callable[[str], bool] | None = None,
     ) -> None:
+        self.member_assignable = (
+            member_assignable  # その人にアサインできるタスクがあるか
+        )
         self.on_assign_many = on_assign_many  # `この一覧をアサイン...`(要望 169 段階 4)
         self.on_assign_member = on_assign_member  # `この人のタスクをアサイン...`
         self.on_assign_screen = on_assign_screen  # 右クリック`アサイン...`(要望 168)
@@ -1262,6 +1266,8 @@ class DashboardView:
         handler = self.on_assign_member
         if handler is None or name == UNASSIGNED:
             return
+        if self.member_assignable is not None and not self.member_assignable(name):
+            return  # 担当のタスクがない人には出さない
         with element, ui.context_menu():
             ui.menu_item(
                 "この人のタスクをアサイン...", on_click=lambda _=None: handler(name)
