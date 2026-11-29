@@ -1,0 +1,210 @@
+{
+  "version": 24,
+  "name": "複数アサイン確認",
+  "base_date": "2026-11-30",
+  "daily_hours": 6.5,
+  "work_start": "09:00:00",
+  "members": [
+    {
+      "name": "田中",
+      "ratio": 1.0,
+      "levels": {},
+      "id": "2125af05",
+      "icon": "",
+      "work_days": [],
+      "ratio_unclamped": false,
+      "teams": [
+        {
+          "team_id": "t1",
+          "percent": 100
+        }
+      ],
+      "warning_limit": null
+    },
+    {
+      "name": "鈴木",
+      "ratio": 1.0,
+      "levels": {},
+      "id": "1d0392bf",
+      "icon": "",
+      "work_days": [],
+      "ratio_unclamped": false,
+      "teams": [
+        {
+          "team_id": "t1",
+          "percent": 100
+        }
+      ],
+      "warning_limit": null
+    },
+    {
+      "name": "佐藤",
+      "ratio": 1.0,
+      "levels": {},
+      "id": "f555b53f",
+      "icon": "",
+      "work_days": [],
+      "ratio_unclamped": false,
+      "teams": [
+        {
+          "team_id": "t1",
+          "percent": 100
+        }
+      ],
+      "warning_limit": null
+    }
+  ],
+  "sections": [
+    {
+      "name": "確認",
+      "tasks": [
+        {
+          "name": "A 設計(田中 40h)",
+          "id": "ma000001",
+          "planned_start": "2026-11-30T09:00:00",
+          "effort_hours": 40.0,
+          "priority": "中",
+          "status": "未着手",
+          "color": "#4c8bf5",
+          "assignees": [
+            {
+              "member": "2125af05",
+              "allocation": 1.0
+            }
+          ],
+          "predecessors": [],
+          "deadline": null,
+          "planned_end": null,
+          "planned_end_manual": false,
+          "actuals": [],
+          "category_id": null,
+          "kind": "通常",
+          "urls": [],
+          "progress": null,
+          "children": [],
+          "parameters": [],
+          "ref_project": "",
+          "ref_snapshot": null,
+          "weekly_crew": [],
+          "daily_crew": {},
+          "extra_efforts": []
+        },
+        {
+          "name": "B 実装(田中 40h)",
+          "id": "mb000002",
+          "planned_start": "2026-11-30T09:00:00",
+          "effort_hours": 40.0,
+          "priority": "中",
+          "status": "未着手",
+          "color": "#4c8bf5",
+          "assignees": [
+            {
+              "member": "2125af05",
+              "allocation": 1.0
+            }
+          ],
+          "predecessors": [],
+          "deadline": null,
+          "planned_end": null,
+          "planned_end_manual": false,
+          "actuals": [],
+          "category_id": null,
+          "kind": "通常",
+          "urls": [],
+          "progress": null,
+          "children": [],
+          "parameters": [],
+          "ref_project": "",
+          "ref_snapshot": null,
+          "weekly_crew": [],
+          "daily_crew": {},
+          "extra_efforts": []
+        },
+        {
+          "name": "C 後続(A の後。担当なし 20h)",
+          "id": "mc000003",
+          "planned_start": null,
+          "effort_hours": 20.0,
+          "priority": "中",
+          "status": "未着手",
+          "color": "#4c8bf5",
+          "assignees": [],
+          "predecessors": [
+            "ma000001"
+          ],
+          "deadline": null,
+          "planned_end": null,
+          "planned_end_manual": false,
+          "actuals": [],
+          "category_id": null,
+          "kind": "通常",
+          "urls": [],
+          "progress": null,
+          "children": [],
+          "parameters": [],
+          "ref_project": "",
+          "ref_snapshot": null,
+          "weekly_crew": [],
+          "daily_crew": {},
+          "extra_efforts": []
+        },
+        {
+          "name": "D 開始日なし(鈴木 8h)",
+          "id": "md000004",
+          "planned_start": null,
+          "effort_hours": 8.0,
+          "priority": "中",
+          "status": "未着手",
+          "color": "#4c8bf5",
+          "assignees": [
+            {
+              "member": "1d0392bf",
+              "allocation": 1.0
+            }
+          ],
+          "predecessors": [],
+          "deadline": null,
+          "planned_end": null,
+          "planned_end_manual": false,
+          "actuals": [],
+          "category_id": null,
+          "kind": "通常",
+          "urls": [],
+          "progress": null,
+          "children": [],
+          "parameters": [],
+          "ref_project": "",
+          "ref_snapshot": null,
+          "weekly_crew": [],
+          "daily_crew": {},
+          "extra_efforts": []
+        }
+      ],
+      "sections": [],
+      "id": "b1e76a37"
+    }
+  ],
+  "tasks": [],
+  "actual_mode": "simple",
+  "url_templates": [],
+  "parameters": [],
+  "categories": [],
+  "events": [],
+  "teams": [
+    {
+      "name": "開発",
+      "id": "t1"
+    }
+  ],
+  "reference_mode": "live",
+  "plantuml_overload_notice": true,
+  "actual_time_optional": true,
+  "start_delay_enabled": true,
+  "start_delay_style": "both",
+  "start_delay_grace": 0,
+  "start_delay_color": "#7e57c2",
+  "ratio_limit_upper": null,
+  "ratio_limit_lower": null,
+  "history": [],
+  "history_since": null
+}
