@@ -1770,6 +1770,22 @@ async def test_the_load_period_spans_every_task_and_ignores_the_focus(
     period = screen.load_period()
     assert period is not None
     assert period.start == date(2026, 10, 6)  # a の原点
-    assert period.end >= date(2026, 10, 12) + timedelta(days=6)  # b のセルまで
+    assert period.end == date(2026, 10, 18)  # b のセルの終わり(10/12 の週)
     screen.focus_on("b")
     assert screen.load_period() == period  # フォーカスで変わらない
+
+
+async def test_the_load_period_and_members_shrink_when_a_task_is_removed(
+    user: User,
+) -> None:
+    screen, _ = await open_two_task_screen(user)
+    screen.trials["b"].task.assignees = [Assignee("鈴木")]
+    screen.refresh()
+    assert trials_assignee_names(screen.trials.values()) == ["田中", "鈴木"]
+    screen.load_hidden.add("鈴木")
+    screen.remove_task("b")  # 変更ありなので確認が出る
+    user.find(marker="assign-drop-task-yes").click()
+    assert trials_assignee_names(screen.trials.values()) == ["田中"]
+    assert screen.load_hidden == set()  # 外れた人の選択は消える
+    period = screen.load_period()
+    assert period is not None and period.end == date(2026, 10, 12)  # a の週まで
