@@ -6,7 +6,7 @@
 (`is_dirty`)だけ、捨てる確認を出す。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from contextlib import nullcontext
 from dataclasses import replace
@@ -55,11 +55,11 @@ from projectapp.assign_trial import (
     TeamGroup,
     apply_trial,
     cell_plan,
-    hidden_ids,
     is_dirty,
     start_trial,
     team_groups,
-    trial_project,
+    trials_hidden_ids,
+    trials_project,
 )
 from projectapp.avatar import avatar
 from projectapp.config import DEFAULT_NAME_WIDTH_PX
@@ -139,9 +139,9 @@ class AssignScreen:
     def __init__(
         self,
         project: Project,
-        task: Task,
+        tasks: Task | Sequence[Task],
         holidays: dict[date, str],
-        on_confirm: Callable[[AssignTrial], object],
+        on_confirm: Callable[[list[AssignTrial]], object],
         *,
         now: Callable[[], datetime] = clock.now,
         name_width: int = DEFAULT_NAME_WIDTH_PX,
@@ -153,8 +153,17 @@ class AssignScreen:
         self.now = now
         self.name_width = name_width
         self.fiscal_start_month = fiscal_start_month
-        self.trial = start_trial(task)
-        self.plan: CellPlan | None = cell_plan(project, self.trial.task, holidays)
+        items = [tasks] if isinstance(tasks, Task) else list(tasks)
+        assert items, "アサインするタスクがありません"
+        self.trials: dict[str, AssignTrial] = {}
+        for item in items:  # 同じ id は 1 件にする
+            self.trials.setdefault(item.id, start_trial(item))
+        self.focus_id = items[0].id
+        self.plans: dict[str, CellPlan | None] = {
+            tid: cell_plan(project, trial.task, holidays)
+            for tid, trial in self.trials.items()
+        }
+        self.title_label: ui.label | None = None
         self.chart: GanttChart | None = None
         self.width_toggle: ui.toggle | None = None
         self.dialog: ui.dialog | None = None
@@ -178,6 +187,40 @@ class AssignScreen:
         self.rate_slider: RangeSlider | None = None
         self.rate_number: ui.number | None = None
         self.rate_title: ui.label | None = None
+
+    @property
+    def trial(self) -> AssignTrial:
+        """フォーカス中のタスクの試算。"""
+        return self.trials[self.focus_id]
+
+    @property
+    def plan(self) -> CellPlan | None:
+        return self.plans[self.focus_id]
+
+    @plan.setter
+    def plan(self, value: CellPlan | None) -> None:
+        self.plans[self.focus_id] = value
+
+    def trials_project(self) -> Project:
+        """全タスクの試算を持つ、描画用のプロジェクトの複製。"""
+        return trials_project(self.project, list(self.trials.values()))
+
+    def title_text(self) -> str:
+        extra = len(self.trials) - 1
+        name = self.trial.task.name
+        return f"{name}(ほか {extra} 件)" if extra else name
+
+    def focus_on(self, task_id: str | None) -> None:
+        """行のイベントを受けたタスクをフォーカスにする。開始が遅れたときの仮定と範囲選択は、フォーカスごとなので捨てる。"""
+        if task_id is None or task_id == self.focus_id or task_id not in self.trials:
+            return
+        self.focus_id = task_id
+        self.selection = None
+        self.rate_target = None
+        self.delay_days = 0
+        if self.delay_input is not None:
+            self.delay_input.set_value(0)  # `set_delay`が同じ値として何もしない
+        self.refresh()
 
     def open(self, parent: ui.element | None = None) -> None:
         """`parent`は、更新(refreshable)で消されない外側の要素。なければ呼び出しの文脈の下に作る。"""
@@ -212,9 +255,12 @@ class AssignScreen:
             self.dialog = dialog
             dialog.on("escape-key", lambda _e: self.cancel())
             with ui.row().classes("w-full items-center gap-4").style("flex: none"):
-                ui.label(self.trial.task.name).classes("text-h6 ellipsis").style(
-                    "flex: 1 1 12rem; min-width: 8rem"
-                ).mark("assign-task-title")
+                self.title_label = (
+                    ui.label(self.title_text())
+                    .classes("text-h6 ellipsis")
+                    .style("flex: 1 1 12rem; min-width: 8rem")
+                    .mark("assign-task-title")
+                )
                 with (
                     ui.column().classes("gap-0").style("flex: 1 1 14rem; min-width: 0")
                 ):
@@ -274,7 +320,7 @@ class AssignScreen:
                     ui.element("div").classes("col").style("min-width: 0; height: 100%")
                 ):
                     self.chart = GanttChart(
-                        trial_project(self.project, self.trial),
+                        self.trials_project(),
                         self.holidays,
                         read_only_actions(),
                         now=self.now,
@@ -285,7 +331,9 @@ class AssignScreen:
                     self.chart.build_embedded(
                         ViewOptions(
                             read_only=True,
-                            excluded=hidden_ids(self.project, self.trial),
+                            excluded=trials_hidden_ids(
+                                self.project, list(self.trials.values())
+                            ),
                             hide_excluded=True,
                         )
                     )
@@ -398,9 +446,7 @@ class AssignScreen:
             return
         value = weekly_burn(
             self.trial.task,
-            self.chart.project
-            if self.chart is not None
-            else trial_project(self.project, self.trial),
+            self.chart.project if self.chart is not None else self.trials_project(),
             self.holidays,
             self.now(),
             weeks,
@@ -815,7 +861,7 @@ class AssignScreen:
             return
         value = task_shortage(
             self.trial.task,
-            project or trial_project(self.project, self.trial),
+            project or self.trials_project(),
             self.holidays,
             self.now(),
             delay_days=self.delay_days,
@@ -841,7 +887,7 @@ class AssignScreen:
             return
         value = required_rate(
             self.trial.task,
-            project or trial_project(self.project, self.trial),
+            project or self.trials_project(),
             self.holidays,
             self.now(),
             delay_days=self.delay_days,
@@ -865,12 +911,12 @@ class AssignScreen:
             self.untouched_project is None
         ):  # 開いている間は変わらないので、最初の 1 回だけ作る
             untouched = AssignTrial(self.trial.original, self.trial.original)
-            self.untouched_project = trial_project(self.project, untouched)
+            self.untouched_project = trials_project(self.project, [untouched])
         return compare_trial(
             self.trial.original,
             self.untouched_project,
             self.trial.task,
-            project or trial_project(self.project, self.trial),
+            project or self.trials_project(),
             self.holidays,
             self.now(),
         )
@@ -903,8 +949,11 @@ class AssignScreen:
     def refresh(self) -> None:
         """試算のタスクから複製を作り直し、チャート(棒・完了予定・警告)と割り当ての行を描き直す。"""
         # 率を下げると完了予定が後ろへ伸びるので、セルの週の数は試算の終了に合わせて取り直す(開始日がなければそのまま)
-        self.plan = cell_plan(self.project, self.trial.task, self.holidays) or self.plan
-        trial = trial_project(self.project, self.trial)
+        for tid, trial in self.trials.items():
+            self.plans[tid] = (
+                cell_plan(self.project, trial.task, self.holidays) or self.plans[tid]
+            )
+        trial = self.trials_project()
         compare = self.compare_value(trial)
         self.set_compare_mark(compare)  # 描き直しの前に渡す
         if self.chart is not None:
@@ -917,6 +966,8 @@ class AssignScreen:
         self.render_shortage(trial)
         self.render_required_rate(trial)
         self.render_compare(trial, compare)
+        if self.title_label is not None:
+            self.title_label.set_text(self.title_text())
 
     def select_range(self, first: Cell, last: Cell) -> None:
         """割り当ての行で選んだ範囲(両端を含む)を、日付の順にして持つ。開始日がない・範囲外の週なら無視する。"""
@@ -1028,10 +1079,14 @@ class AssignScreen:
 
     def confirm(self) -> None:
         self.close()
-        self.on_confirm(self.trial)
+        self.on_confirm(list(self.trials.values()))
+
+    def is_dirty(self) -> bool:
+        """どれか 1 件でも、開いた時点から変わっているか。"""
+        return any(is_dirty(trial) for trial in self.trials.values())
 
     def cancel(self) -> None:
-        if not is_dirty(self.trial):
+        if not self.is_dirty():
             self.close()
             return
         with disposable(ui.dialog()) as ask, ui.card().mark("assign-discard"):

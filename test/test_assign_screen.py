@@ -16,7 +16,7 @@ from projectapp.assign_screen import (
 )
 from projectapp.assign_trial import AssignTrial, is_dirty
 from projectapp.gantt import GanttActions, GanttChart
-from projectapp.models import Project, Task
+from projectapp.models import Assignee, Member, Project, Task
 from projectapp.timeline import Scale
 
 
@@ -77,7 +77,7 @@ def mount_screen(confirmed: list[AssignTrial], screens: list[AssignScreen]) -> N
         main.build()
         project = one_task_project()
         screen = AssignScreen(
-            project, project.tasks[0], {}, on_confirm=confirmed.append
+            project, project.tasks[0], {}, on_confirm=confirmed.extend
         )
         screens.append(screen)
         ui.button("open", on_click=screen.open).mark("open-screen")
@@ -221,7 +221,7 @@ def mount_team_screen(
         main.build()
         project = team_project()
         screen = AssignScreen(
-            project, project.tasks[0], {}, on_confirm=confirmed.append
+            project, project.tasks[0], {}, on_confirm=confirmed.extend
         )
         screens.append(screen)
         ui.button("open", on_click=screen.open).mark("open-screen")
@@ -305,7 +305,7 @@ async def test_a_task_without_a_start_date_shows_no_cells(user: User) -> None:
         project.tasks[0].planned_start = None
         project.tasks[0].planned_end = None
         screen = AssignScreen(
-            project, project.tasks[0], {}, on_confirm=confirmed.append
+            project, project.tasks[0], {}, on_confirm=confirmed.extend
         )
         screens.append(screen)
         ui.button("open", on_click=screen.open).mark("open-screen")
@@ -1029,13 +1029,13 @@ async def test_the_burn_row_reuses_the_charts_trial_project(user: User) -> None:
     calls: list[int] = []
     import projectapp.assign_screen as module
 
-    original = module.trial_project
-    module.trial_project = lambda *a, **k: (calls.append(1), original(*a, **k))[1]
+    original = module.trials_project
+    module.trials_project = lambda *a, **k: (calls.append(1), original(*a, **k))[1]
     try:
         screen.refresh()
         await user.should_see(marker="assign-burn-0")
     finally:
-        module.trial_project = original
+        module.trials_project = original
     assert (
         len(calls) == 1
     )  # refresh の 1 回だけ(チャートと不足の行と消化の行で使い回す)
@@ -1346,3 +1346,82 @@ async def test_the_compare_mark_survives_a_scale_change(user: User) -> None:
     screen.drop_member("鈴木", 0, None)
     screen.set_scale(Scale.WEEK)
     await user.should_see(marker="compare-before-top-0")
+
+
+def two_task_project() -> Project:
+    return Project(
+        "demo",
+        base_date=date(2026, 10, 5),
+        members=[Member("田中", 1.0), Member("鈴木", 1.0)],
+        tasks=[
+            Task(
+                "設計",
+                id="a",
+                planned_start=datetime(2026, 10, 6, 9),
+                planned_end=datetime(2026, 10, 9, 12),
+                assignees=[Assignee("田中")],
+            ),
+            Task(
+                "実装",
+                id="b",
+                planned_start=datetime(2026, 10, 12, 9),
+                planned_end=datetime(2026, 10, 16, 12),
+                assignees=[Assignee("田中")],
+            ),
+        ],
+    )
+
+
+def mount_two_task_screen(
+    confirmed: list[AssignTrial], screens: list[AssignScreen]
+) -> None:
+    @ui.page("/")
+    def index() -> None:
+        project = two_task_project()
+        screen = AssignScreen(project, project.tasks, {}, on_confirm=confirmed.extend)
+        screens.append(screen)
+        ui.button("open", on_click=screen.open).mark("open-screen")
+
+
+async def open_two_task_screen(
+    user: User,
+) -> tuple[AssignScreen, list[AssignTrial]]:
+    confirmed: list[AssignTrial] = []
+    screens: list[AssignScreen] = []
+    mount_two_task_screen(confirmed, screens)
+    await user.open("/")
+    user.find(marker="open-screen").click()
+    await user.should_see(marker="assign-screen")
+    return screens[0], confirmed
+
+
+async def test_two_tasks_open_with_the_first_as_the_focus(user: User) -> None:
+    screen, _ = await open_two_task_screen(user)
+    assert list(screen.trials) == ["a", "b"] and screen.focus_id == "a"
+    assert screen.trial.task.id == "a" and screen.plan is screen.plans["a"]
+    assert screen.title_text() == "設計(ほか 1 件)"
+
+
+async def test_focus_on_switches_the_focus_and_resets_the_start_delay(
+    user: User,
+) -> None:
+    screen, _ = await open_two_task_screen(user)
+    screen.set_delay(3)
+    screen.selection = ((0, None), (0, None))
+    screen.focus_on(None)  # 何もしない
+    screen.focus_on("zzz")  # 未知の id は何もしない
+    assert screen.focus_id == "a" and screen.delay_days == 3
+    screen.focus_on("b")
+    assert screen.focus_id == "b" and screen.trial.task.id == "b"
+    assert screen.delay_days == 0 and screen.selection is None
+    assert screen.title_text() == "実装(ほか 1 件)"
+
+
+async def test_one_task_title_has_no_suffix_and_duplicate_ids_collapse(
+    user: User,
+) -> None:
+    project = two_task_project()
+    screen = AssignScreen(
+        project, [project.tasks[0], project.tasks[0]], {}, on_confirm=lambda _t: None
+    )
+    assert list(screen.trials) == ["a"] and screen.title_text() == "設計"
