@@ -4,6 +4,7 @@
 `crew_trial.replace_task`で書き戻す。
 """
 
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import date
@@ -32,30 +33,44 @@ def is_assignable(task: Task) -> bool:
     return task.kind is TaskKind.NORMAL and task.status is not Status.DONE
 
 
-def hidden_ids(project: Project, trial: AssignTrial) -> frozenset[str]:
-    """日程の計算のために複製へ入れる先行タスクの id(たどれる限り)。描かない。"""
+def trials_hidden_ids(
+    project: Project, trials: Sequence[AssignTrial]
+) -> frozenset[str]:
+    """日程の計算のために複製へ入れる先行タスクの id(たどれる限り。全試算の和集合)。描かない。
+    試算のタスク自身は含めない。"""
     tasks = project.task_map()
+    own = {trial.task.id for trial in trials}
     found: set[str] = set()
-    stack = list(trial.task.predecessors)
+    stack = [pid for trial in trials for pid in trial.task.predecessors]
     while stack:
         pid = stack.pop()
         pred = tasks.get(pid)
-        if pid in found or pid == trial.task.id or pred is None:
+        if pid in found or pid in own or pred is None:
             continue
         found.add(pid)
         stack.extend(pred.predecessors)
     return frozenset(found)
 
 
-def trial_project(project: Project, trial: AssignTrial) -> Project:
-    """試算のタスクと、その日程を決める先行タスクだけを持つプロジェクトの複製(ガントチャートの描画用)。
+def hidden_ids(project: Project, trial: AssignTrial) -> frozenset[str]:
+    return trials_hidden_ids(project, [trial])
 
-    先行タスクがないと、後続の開始・完了が求まらず、メインと違う描画になる。先行は`hidden_ids`で描かない。
+
+def trials_project(project: Project, trials: Sequence[AssignTrial]) -> Project:
+    """全試算のタスクと、その日程を決める先行タスクだけを持つプロジェクトの複製(ガントチャートの描画用)。
+
+    先行タスクがないと、後続の開始・完了が求まらず、メインと違う描画になる。先行は`trials_hidden_ids`で描かない。
     元は変えない。"""
     copy = deepcopy(project)
-    keep = hidden_ids(project, trial)
+    keep = trials_hidden_ids(project, trials)
     others = [task for task in copy.all_tasks() if task.id in keep]
-    return replace(copy, tasks=[deepcopy(trial.task), *others], sections=[])
+    return replace(
+        copy, tasks=[*(deepcopy(t.task) for t in trials), *others], sections=[]
+    )
+
+
+def trial_project(project: Project, trial: AssignTrial) -> Project:
+    return trials_project(project, [trial])
 
 
 def apply_trial(project: Project, trial: AssignTrial) -> bool:

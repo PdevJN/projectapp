@@ -10032,7 +10032,7 @@ async def test_open_assign_screen_ignores_done_tasks(
 ) -> None:
     view = await open_dashboard_view(user, tmp_path)
     view.project.tasks[0].status = Status.DONE
-    view.open_assign_screen(view.project.tasks[0].id)
+    view.open_assign_screen([view.project.tasks[0].id])
     assert view.assign_screen is None
 
 
@@ -10094,3 +10094,61 @@ async def test_assign_screen_drop_then_confirm_writes_weekly_crew_and_undo_resto
     assert len(view.history.undo_stack) == steps + 1
     view.undo()
     assert not view.project.task_map()[task_id].weekly_crew
+
+
+async def test_open_assign_screen_takes_a_list_and_skips_unassignable_tasks(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    done = Task("終了済み", status=Status.DONE)
+    view.project.tasks.append(done)
+    first = view.project.tasks[0].id
+    view.open_assign_screen([first, first, done.id, "no-such-id"])
+    assert view.assign_screen is not None
+    assert list(view.assign_screen.trials) == [first]
+
+
+async def test_confirming_two_tasks_is_one_undo_step(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    second = Task("二つ目", id="second-task")
+    view.project.tasks.append(second)
+    view.after_edit()  # 追加を履歴の起点にする(元に戻すで消えないように)
+    view.mark_clean()
+    first = view.project.tasks[0]
+    before = first.name
+    steps = len(view.history.undo_stack)
+    view.open_assign_screen([first.id, second.id])
+    await user.should_see(marker="assign-screen")
+    screen = view.assign_screen
+    assert screen is not None
+    screen.trials[first.id].task.name = "一つ目の変更"
+    screen.trials[second.id].task.name = "二つ目の変更"
+    user.find(marker="assign-confirm").click()
+    assert view.project.task_map()[first.id].name == "一つ目の変更"
+    assert view.project.task_map()[second.id].name == "二つ目の変更"
+    assert len(view.history.undo_stack) == steps + 1
+    view.undo()
+    assert view.project.task_map()[first.id].name == before
+    assert view.project.task_map()[second.id].name == "二つ目"
+
+
+async def test_confirming_skips_unchanged_tasks_and_a_vanished_one(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    second = Task("二つ目", id="second-task")
+    view.project.tasks.append(second)
+    view.mark_clean()
+    first = view.project.tasks[0]
+    steps = len(view.history.undo_stack)
+    view.open_assign_screen([first.id, second.id])
+    await user.should_see(marker="assign-screen")
+    screen = view.assign_screen
+    assert screen is not None
+    screen.trials[first.id].task.name = "変更"
+    view.project.tasks.remove(first)  # 開いている間に消えた
+    user.find(marker="assign-confirm").click()
+    await user.should_see("変わったため")
+    assert len(view.history.undo_stack) == steps  # 反映できたものがないので積まない

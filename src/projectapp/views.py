@@ -710,7 +710,7 @@ class MainView:
             on_catch_up_change=self.change_dashboard_catch_up,
             on_try_on_gantt=self.try_invest_on_gantt,
             on_assign=self.assign_from_dashboard,
-            on_assign_screen=self.open_assign_screen,
+            on_assign_screen=lambda task_id: self.open_assign_screen([task_id]),
             assignable=self.is_assignable_task,
             on_add_crew=self.add_crew_from_dashboard,
             on_rebalance=self.open_rebalance,
@@ -1879,33 +1879,45 @@ class MainView:
         """ガントチャートの右クリック`アサイン...`(要望 168)。"""
         tasks = self.tasks_in(path)
         if task_index < len(tasks):
-            self.open_assign_screen(tasks[task_index].id)
+            self.open_assign_screen([tasks[task_index].id])
 
     def is_assignable_task(self, task_id: str) -> bool:
         task = self.project.task_map().get(task_id)
         return task is not None and is_assignable(task)
 
-    def open_assign_screen(self, task_id: str) -> None:
-        """ダッシュボードの右クリック`アサイン...`(要望 168 段階 1)。確定するまでメインは変えない。"""
-        task = self.project.task_map().get(task_id)
-        if task is None or not is_assignable(task):
+    def open_assign_screen(self, task_ids: list[str]) -> None:
+        """アサイン専用画面を開く(要望 168・169)。アサインできないタスクは除き、重複は 1 件にする。確定するまでメインは変えない。"""
+        task_map = self.project.task_map()
+        tasks = [
+            task
+            for tid in dict.fromkeys(task_ids)
+            if (task := task_map.get(tid)) is not None and is_assignable(task)
+        ]
+        if not tasks:
             ui.notify("このタスクはアサインできません", type="warning")
             return
 
-        def confirm(trial: AssignTrial) -> None:
-            if not is_dirty(trial):
+        def confirm(trials: list[AssignTrial]) -> None:
+            dirty = [trial for trial in trials if is_dirty(trial)]
+            if not dirty:
                 return  # 変更がなければ書き戻さない(開いている間の編集を古いコピーで戻さない)
-            # 画面を開いている間に、削除・Undo などで差し替わることがあるので、書き戻せなければ通知する
-            if not apply_trial(self.project, trial):
-                ui.notify("タスクが変わったため、反映しませんでした", type="warning")
-                self.refresh_dashboard(sync_field=False)
-                return
-            self.after_edit()  # 変更があるときだけ履歴に 1 ステップ積む
+            # 画面を開いている間に、削除・Undo などで差し替わることがあるので、書き戻せないものは通知する
+            applied = [trial for trial in dirty if apply_trial(self.project, trial)]
+            failed = len(dirty) - len(applied)
+            if failed:
+                ui.notify(
+                    "タスクが変わったため、反映しませんでした"
+                    if len(dirty) == 1
+                    else f"{failed} 件のタスクが変わったため、反映しませんでした",
+                    type="warning",
+                )
+            if applied:
+                self.after_edit()  # 1 回の確定は、履歴の 1 ステップ
             self.refresh_dashboard(sync_field=False)
 
         self.assign_screen = AssignScreen(
             self.project,
-            task,
+            tasks,
             self.holidays,
             confirm,
             now=self.now,

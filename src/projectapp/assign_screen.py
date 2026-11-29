@@ -6,7 +6,7 @@
 (`is_dirty`)だけ、捨てる確認を出す。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from contextlib import nullcontext
 from dataclasses import replace
@@ -55,11 +55,11 @@ from projectapp.assign_trial import (
     TeamGroup,
     apply_trial,
     cell_plan,
-    hidden_ids,
     is_dirty,
     start_trial,
     team_groups,
-    trial_project,
+    trials_hidden_ids,
+    trials_project,
 )
 from projectapp.avatar import avatar
 from projectapp.config import DEFAULT_NAME_WIDTH_PX
@@ -139,9 +139,9 @@ class AssignScreen:
     def __init__(
         self,
         project: Project,
-        task: Task,
+        tasks: Task | Sequence[Task],
         holidays: dict[date, str],
-        on_confirm: Callable[[AssignTrial], object],
+        on_confirm: Callable[[list[AssignTrial]], object],
         *,
         now: Callable[[], datetime] = clock.now,
         name_width: int = DEFAULT_NAME_WIDTH_PX,
@@ -153,8 +153,20 @@ class AssignScreen:
         self.now = now
         self.name_width = name_width
         self.fiscal_start_month = fiscal_start_month
-        self.trial = start_trial(task)
-        self.plan: CellPlan | None = cell_plan(project, self.trial.task, holidays)
+        items = [tasks] if isinstance(tasks, Task) else list(tasks)
+        assert items, "アサインするタスクがありません"
+        self.trials: dict[str, AssignTrial] = {}
+        for item in items:  # 同じ id は 1 件にする
+            self.trials.setdefault(item.id, start_trial(item))
+        self.focus_id = items[0].id
+        joint = trials_project(
+            project, list(self.trials.values())
+        )  # 先行も試算を反映する
+        self.plans: dict[str, CellPlan | None] = {
+            tid: cell_plan(joint, trial.task, holidays)
+            for tid, trial in self.trials.items()
+        }
+        self.title_label: ui.label | None = None
         self.chart: GanttChart | None = None
         self.width_toggle: ui.toggle | None = None
         self.dialog: ui.dialog | None = None
@@ -178,6 +190,40 @@ class AssignScreen:
         self.rate_slider: RangeSlider | None = None
         self.rate_number: ui.number | None = None
         self.rate_title: ui.label | None = None
+
+    @property
+    def trial(self) -> AssignTrial:
+        """フォーカス中のタスクの試算。"""
+        return self.trials[self.focus_id]
+
+    @property
+    def plan(self) -> CellPlan | None:
+        return self.plans[self.focus_id]
+
+    @plan.setter
+    def plan(self, value: CellPlan | None) -> None:
+        self.plans[self.focus_id] = value
+
+    def trials_project(self) -> Project:
+        """全タスクの試算を持つ、描画用のプロジェクトの複製。"""
+        return trials_project(self.project, list(self.trials.values()))
+
+    def title_text(self) -> str:
+        extra = len(self.trials) - 1
+        name = self.trial.task.name
+        return f"{name}(ほか {extra} 件)" if extra else name
+
+    def focus_on(self, task_id: str | None) -> None:
+        """行のイベントを受けたタスクをフォーカスにする。開始が遅れたときの仮定と範囲選択は、フォーカスごとなので捨てる。"""
+        if task_id is None or task_id == self.focus_id or task_id not in self.trials:
+            return
+        self.focus_id = task_id
+        self.selection = None
+        self.rate_target = None
+        self.delay_days = 0
+        if self.delay_input is not None:
+            self.delay_input.set_value(0)  # `set_delay`が同じ値として何もしない
+        self.refresh()
 
     def open(self, parent: ui.element | None = None) -> None:
         """`parent`は、更新(refreshable)で消されない外側の要素。なければ呼び出しの文脈の下に作る。"""
@@ -212,9 +258,12 @@ class AssignScreen:
             self.dialog = dialog
             dialog.on("escape-key", lambda _e: self.cancel())
             with ui.row().classes("w-full items-center gap-4").style("flex: none"):
-                ui.label(self.trial.task.name).classes("text-h6 ellipsis").style(
-                    "flex: 1 1 12rem; min-width: 8rem"
-                ).mark("assign-task-title")
+                self.title_label = (
+                    ui.label(self.title_text())
+                    .classes("text-h6 ellipsis")
+                    .style("flex: 1 1 12rem; min-width: 8rem")
+                    .mark("assign-task-title")
+                )
                 with (
                     ui.column().classes("gap-0").style("flex: 1 1 14rem; min-width: 0")
                 ):
@@ -274,7 +323,7 @@ class AssignScreen:
                     ui.element("div").classes("col").style("min-width: 0; height: 100%")
                 ):
                     self.chart = GanttChart(
-                        trial_project(self.project, self.trial),
+                        self.trials_project(),
                         self.holidays,
                         read_only_actions(),
                         now=self.now,
@@ -285,7 +334,9 @@ class AssignScreen:
                     self.chart.build_embedded(
                         ViewOptions(
                             read_only=True,
-                            excluded=hidden_ids(self.project, self.trial),
+                            excluded=trials_hidden_ids(
+                                self.project, list(self.trials.values())
+                            ),
                             hide_excluded=True,
                         )
                     )
@@ -350,17 +401,19 @@ class AssignScreen:
     # --- チャートの中の割り当ての行(`GanttChart.task_extra`) ---
 
     def assign_row(self, task: Task, columns: list[Column], width: int) -> None:
-        if task.id != self.trial.task.id:
+        if task.id not in self.trials:
             return
-        if self.plan is None:
+        plan = self.plans[task.id]
+        if plan is None:
             self.no_start_row()
             return
-        weeks = max(self.plan.weeks, len(task.weekly_crew))
-        last_day = self.plan.origin + timedelta(days=WEEK_DAYS * weeks - 1)
+        focused = task.id == self.focus_id
+        weeks = max(plan.weeks, len(task.weekly_crew))
+        last_day = plan.origin + timedelta(days=WEEK_DAYS * weeks - 1)
         crews: list[list[Assignee]] = task.weekly_crew or [
             list(task.assignees) for _ in range(weeks)
         ]
-        segs = segments(crews, task.daily_crew, self.plan.origin, last_day)
+        segs = segments(crews, task.daily_crew, plan.origin, last_day)
         # 狭いセル(日ごとの週)は、アイコンを折り返す。行の高さは、いちばん段の多いセルに合わせる
         lines = max((self.lines_needed(seg, columns, width) for seg in segs), default=1)
         row = (
@@ -369,7 +422,7 @@ class AssignScreen:
             .mark("assign-row")
         )
         with row:
-            if self.selection is not None:
+            if focused and self.selection is not None:
                 ui.button("選択を解除", on_click=self.clear_selection).props(
                     "flat dense size=xs"
                 ).style(
@@ -378,6 +431,7 @@ class AssignScreen:
                 ).mark("assign-selection-clear")
             for seg in segs:
                 self.cell(
+                    task.id,
                     seg.week,
                     seg.day,
                     seg.first,
@@ -389,8 +443,9 @@ class AssignScreen:
                 )
             if task.weekly_crew or task.assignees:  # 担当者がいなければ日ごとにできない
                 for week in range(weeks):
-                    self.daily_toggle(week, columns, width)
-        self.burn_row(weeks, columns, width)
+                    self.daily_toggle(task.id, week, columns, width)
+        if focused:
+            self.burn_row(weeks, columns, width)
 
     def burn_row(self, weeks: int, columns: list[Column], width: int) -> None:
         """割り当ての行の下に、週ごとの消化と残りを並べる(要望 168 段階 4b)。出せないときは何も出さない(理由は不足の行が言う)。"""
@@ -398,9 +453,7 @@ class AssignScreen:
             return
         value = weekly_burn(
             self.trial.task,
-            self.chart.project
-            if self.chart is not None
-            else trial_project(self.project, self.trial),
+            self.chart.project if self.chart is not None else self.trials_project(),
             self.holidays,
             self.now(),
             weeks,
@@ -461,6 +514,7 @@ class AssignScreen:
 
     def cell(
         self,
+        task_id: str,
         week: int,
         day: int | None,
         first: date,
@@ -471,11 +525,13 @@ class AssignScreen:
         lines: int = 1,
     ) -> None:
         left, span = self.edges(first, last, columns, width)
-        selected = self.selection is not None and cell_in_range(
-            *self.selection, week, day
+        selected = (
+            task_id == self.focus_id
+            and self.selection is not None
+            and cell_in_range(*self.selection, week, day)
         )
         marker = f"assign-cell-{week}" if day is None else f"assign-cell-{week}-{day}"
-        props = f'data-assign-cell data-week="{week}"'
+        props = f'data-assign-cell data-task="{task_id}" data-week="{week}"'
         if day is not None:
             props += f' data-day="{day}"'
         with (
@@ -493,7 +549,7 @@ class AssignScreen:
             .mark(marker)
         ):
             for assignee in crew:
-                self.chip(assignee, week, day)
+                self.chip(task_id, assignee, week, day)
 
     # --- 負荷のヒストグラム(要望 168 段階 5) ---
 
@@ -528,7 +584,8 @@ class AssignScreen:
     def load_project(self) -> Project:
         """負荷の計算に使う、試算のタスクを差し戻したプロジェクトの複製。元のプロジェクトは変えない。"""
         loaded = deepcopy(self.project)
-        apply_trial(loaded, self.trial)
+        for trial in self.trials.values():
+            apply_trial(loaded, trial)
         return loaded
 
     def load_period(self) -> Period | None:
@@ -676,7 +733,10 @@ class AssignScreen:
         number.on("blur", lambda _e: self.apply_rate(number.value))
         number.on("keydown.enter", lambda _e: self.apply_rate(number.value))
 
-    def open_rate(self, name: str, week: int, day: int | None) -> None:
+    def open_rate(
+        self, name: str, week: int, day: int | None, task_id: str | None = None
+    ) -> None:
+        self.focus_on(task_id)
         self.rate_target = (name, week, day)
         self.show_rate()
         if self.rate_dialog is not None and self.rate_target is not None:
@@ -742,7 +802,9 @@ class AssignScreen:
         self.refresh()
         self.show_rate()
 
-    def chip(self, assignee: Assignee, week: int, day: int | None) -> None:
+    def chip(
+        self, task_id: str, assignee: Assignee, week: int, day: int | None
+    ) -> None:
         """アイコンだけのチップ(名前と率はツールチップ)。アイコンのクリックで率のポップアップ。
         `×`は、マウスを乗せたときにアイコンの角に出す。率が 100% でなければ、角に数字を重ねる。"""
         name = assignee.name
@@ -753,7 +815,8 @@ class AssignScreen:
             avatar(name, icon, 18).tooltip(
                 name if percent == 100 else f"{name} {percent}%"
             ).style("cursor: pointer").on(
-                "click", lambda n=name, w=week, d=day: self.open_rate(n, w, d)
+                "click",
+                lambda n=name, w=week, d=day, t=task_id: self.open_rate(n, w, d, t),
             ).mark(f"assign-open-rate-{suffix}")
             if percent != 100:
                 ui.label(str(percent)).classes("assign-rate-badge").mark(
@@ -761,19 +824,24 @@ class AssignScreen:
                 )
             ui.button(
                 icon="close",
-                on_click=lambda n=name, w=week, d=day: self.remove_member_at(n, w, d),
+                on_click=lambda n=name, w=week, d=day, t=task_id: self.remove_member_at(
+                    n, w, d, t
+                ),
             ).props("flat dense round size=6px").classes("assign-remove").mark(
                 f"assign-remove-{suffix}"
             )
 
-    def daily_toggle(self, week: int, columns: list[Column], width: int) -> None:
-        assert self.plan is not None
-        first = self.plan.origin + timedelta(days=WEEK_DAYS * week)
+    def daily_toggle(
+        self, task_id: str, week: int, columns: list[Column], width: int
+    ) -> None:
+        plan = self.plans[task_id]
+        assert plan is not None
+        first = plan.origin + timedelta(days=WEEK_DAYS * week)
         left, _ = self.edges(first, first, columns, width)
-        daily = week in self.trial.task.daily_crew
+        daily = week in self.trials[task_id].task.daily_crew
         ui.button(
             "週に戻す" if daily else "日ごと",
-            on_click=lambda w=week: self.toggle_daily(w),
+            on_click=lambda w=week, t=task_id: self.toggle_daily(w, t),
         ).props("flat dense size=xs").style(
             f"position: absolute; left: {from_name(left)}; top: -2px; z-index: 2;"
             " min-height: 16px; padding: 0 4px"
@@ -815,7 +883,7 @@ class AssignScreen:
             return
         value = task_shortage(
             self.trial.task,
-            project or trial_project(self.project, self.trial),
+            project or self.trials_project(),
             self.holidays,
             self.now(),
             delay_days=self.delay_days,
@@ -841,7 +909,7 @@ class AssignScreen:
             return
         value = required_rate(
             self.trial.task,
-            project or trial_project(self.project, self.trial),
+            project or self.trials_project(),
             self.holidays,
             self.now(),
             delay_days=self.delay_days,
@@ -858,31 +926,47 @@ class AssignScreen:
         label.props(f'title="{required_rate_hint(value)}"')
         label.set_visibility(True)
 
-    def compare_value(self, project: Project | None = None) -> TrialCompare:
-        """前(開いた時点のタスク)と後(今の試算)の比較の値。前も後と同じ作りの複製(`trial_project`)で数える。
+    def compare_values(self, project: Project | None = None) -> dict[str, TrialCompare]:
+        """全試算のタスクごとの、前(開いた時点)と後(今の試算)の比較。前も後と同じ作りの複製で数える。
         複製には、先行がまとめのときの子が入らないので、元のプロジェクトのまま数えると、何も変えていなくても差が出る。"""
         if (
             self.untouched_project is None
         ):  # 開いている間は変わらないので、最初の 1 回だけ作る
-            untouched = AssignTrial(self.trial.original, self.trial.original)
-            self.untouched_project = trial_project(self.project, untouched)
-        return compare_trial(
-            self.trial.original,
-            self.untouched_project,
-            self.trial.task,
-            project or trial_project(self.project, self.trial),
-            self.holidays,
-            self.now(),
-        )
+            untouched = [
+                AssignTrial(t.original, t.original) for t in self.trials.values()
+            ]
+            self.untouched_project = trials_project(self.project, untouched)
+        after = project or self.trials_project()
+        now = self.now()
+        return {
+            tid: compare_trial(
+                trial.original,
+                self.untouched_project,
+                trial.task,
+                after,
+                self.holidays,
+                now,
+            )
+            for tid, trial in self.trials.items()
+        }
 
-    def set_compare_mark(self, value: TrialCompare) -> None:
-        """棒に重ねる、試算前の完了予定。日付が変わったときだけ(同じ日の中の時刻の違いは出さない)。"""
+    def compare_value(self, project: Project | None = None) -> TrialCompare:
+        """フォーカス中のタスクの比較(ヘッダー用)。"""
+        return self.compare_values(project)[self.focus_id]
+
+    def set_compare_marks(self, values: dict[str, TrialCompare]) -> None:
+        """棒に重ねる、試算前の完了予定。日付が変わったタスクだけ(同じ日の中の時刻の違いは出さない)。"""
         if self.chart is None:
             return
         marks: dict[str, datetime] = {}
-        before, after = value.before_end, value.after_end
-        if before is not None and after is not None and before.date() != after.date():
-            marks[self.trial.task.id] = before
+        for tid, value in values.items():
+            before, after = value.before_end, value.after_end
+            if (
+                before is not None
+                and after is not None
+                and before.date() != after.date()
+            ):
+                marks[tid] = before
         self.chart.compare_marks = marks
 
     def render_compare(
@@ -903,10 +987,13 @@ class AssignScreen:
     def refresh(self) -> None:
         """試算のタスクから複製を作り直し、チャート(棒・完了予定・警告)と割り当ての行を描き直す。"""
         # 率を下げると完了予定が後ろへ伸びるので、セルの週の数は試算の終了に合わせて取り直す(開始日がなければそのまま)
-        self.plan = cell_plan(self.project, self.trial.task, self.holidays) or self.plan
-        trial = trial_project(self.project, self.trial)
-        compare = self.compare_value(trial)
-        self.set_compare_mark(compare)  # 描き直しの前に渡す
+        trial = self.trials_project()
+        for tid, entry in self.trials.items():
+            self.plans[tid] = (
+                cell_plan(trial, entry.task, self.holidays) or self.plans[tid]
+            )
+        values = self.compare_values(trial)
+        self.set_compare_marks(values)  # 描き直しの前に渡す
         if self.chart is not None:
             self.chart.set_project(trial)
         if self.members_box is not None:
@@ -916,10 +1003,13 @@ class AssignScreen:
         self.render_load()
         self.render_shortage(trial)
         self.render_required_rate(trial)
-        self.render_compare(trial, compare)
+        self.render_compare(trial, values[self.focus_id])
+        if self.title_label is not None:
+            self.title_label.set_text(self.title_text())
 
-    def select_range(self, first: Cell, last: Cell) -> None:
+    def select_range(self, first: Cell, last: Cell, task_id: str | None = None) -> None:
         """割り当ての行で選んだ範囲(両端を含む)を、日付の順にして持つ。開始日がない・範囲外の週なら無視する。"""
+        self.focus_on(task_id)
         if self.plan is None:
             return
         for week, day in (first, last):
@@ -935,7 +1025,10 @@ class AssignScreen:
             self.selection = None
             self.refresh()
 
-    def drop_member(self, name: str, week: int, day: int | None) -> None:
+    def drop_member(
+        self, name: str, week: int, day: int | None, task_id: str | None = None
+    ) -> None:
+        self.focus_on(task_id)
         if self.plan is None:
             ui.notify("開始日がないため週に分けられません", type="warning")
             return
@@ -981,7 +1074,10 @@ class AssignScreen:
             )
         return name in {a.name for a in task.weekly_crew[week]}
 
-    def remove_member_at(self, name: str, week: int, day: int | None) -> None:
+    def remove_member_at(
+        self, name: str, week: int, day: int | None, task_id: str | None = None
+    ) -> None:
+        self.focus_on(task_id)
         weeks = self.plan.weeks if self.plan is not None else 1
         result = remove_member(self.trial.task, name, week, day, weeks=weeks)
         if result is None:
@@ -990,7 +1086,8 @@ class AssignScreen:
         self.trial.task = result
         self.refresh()
 
-    def toggle_daily(self, week: int) -> None:
+    def toggle_daily(self, week: int, task_id: str | None = None) -> None:
+        self.focus_on(task_id)
         task = self.trial.task
         if not task.weekly_crew:  # 週ごとでなければ、先に週ごとにする
             weekly = to_weekly(task, self.plan.weeks if self.plan is not None else 1)
@@ -1028,10 +1125,14 @@ class AssignScreen:
 
     def confirm(self) -> None:
         self.close()
-        self.on_confirm(self.trial)
+        self.on_confirm(list(self.trials.values()))
+
+    def is_dirty(self) -> bool:
+        """どれか 1 件でも、開いた時点から変わっているか。"""
+        return any(is_dirty(trial) for trial in self.trials.values())
 
     def cancel(self) -> None:
-        if not is_dirty(self.trial):
+        if not self.is_dirty():
             self.close()
             return
         with disposable(ui.dialog()) as ask, ui.card().mark("assign-discard"):
@@ -1076,7 +1177,9 @@ def select_on_active(client_id: str, args: dict) -> None:
     """範囲の選択のイベントを、そのクライアントで今開いている画面に渡す。"""
     screen = ACTIVE.get(client_id)
     if screen is not None:
-        screen.select_range(cell_of(args["first"]), cell_of(args["last"]))
+        screen.select_range(
+            cell_of(args["first"]), cell_of(args["last"]), args.get("task")
+        )
 
 
 def lines_for(count: int, span_px: float) -> int:
@@ -1096,5 +1199,8 @@ def drop_on_active(client_id: str, args: dict) -> None:
     if screen is not None:
         day = args["day"]
         screen.drop_member(
-            str(args["name"]), int(args["week"]), None if day is None else int(day)
+            str(args["name"]),
+            int(args["week"]),
+            None if day is None else int(day),
+            args.get("task"),
         )
