@@ -1,6 +1,7 @@
 from datetime import date, datetime
 
 from projectapp.assign_trial import (
+    addable_tasks,
     apply_trial,
     is_assignable,
     is_dirty,
@@ -192,3 +193,17 @@ def test_trial_project_is_the_single_trial_case_of_trials_project() -> None:
     base = chain_project()
     trial = start_trial(base.task_map()["b"])
     assert trial_project(base, trial) == trials_project(base, [trial])
+
+
+def test_addable_tasks_skips_trial_done_and_non_normal_tasks() -> None:
+    proj = Project(
+        "demo",
+        tasks=[
+            Task("設計", id="a"),
+            Task("実装", id="b"),
+            Task("終了済み", id="c", status=Status.DONE),
+            Task("節目", id="d", kind=TaskKind.CHECKPOINT),
+        ],
+    )
+    trials = {"a": start_trial(proj.tasks[0])}
+    assert [t.id for t in addable_tasks(proj, trials)] == ["b"]
