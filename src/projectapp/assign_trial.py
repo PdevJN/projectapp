@@ -4,7 +4,7 @@
 `crew_trial.replace_task`で書き戻す。
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import date
@@ -31,6 +31,15 @@ def is_dirty(trial: AssignTrial) -> bool:
 def is_assignable(task: Task) -> bool:
     """アサインの対象になるタスク: 通常で、終了していないもの。"""
     return task.kind is TaskKind.NORMAL and task.status is not Status.DONE
+
+
+def addable_tasks(project: Project, trials: Mapping[str, AssignTrial]) -> list[Task]:
+    """`タスクを足す`の候補: アサインできて、まだ試算に入っていないタスク。"""
+    return [
+        task
+        for task in project.all_tasks()
+        if is_assignable(task) and task.id not in trials
+    ]
 
 
 def trials_hidden_ids(

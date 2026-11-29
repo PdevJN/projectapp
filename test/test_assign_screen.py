@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 from datetime import date, datetime, timedelta
 
@@ -16,7 +17,8 @@ from projectapp.assign_screen import (
 )
 from projectapp.assign_trial import AssignTrial, cell_plan, is_dirty
 from projectapp.gantt import GanttActions, GanttChart
-from projectapp.models import Assignee, Member, Project, Task
+from projectapp.models import Assignee, Member, Project, Status, Task
+from projectapp.shortage import compare_changed
 from projectapp.timeline import Scale
 
 
@@ -1535,3 +1537,213 @@ async def test_cell_origin_follows_a_predecessor_changed_in_the_same_screen(
     assert after is not None and after.origin > first.origin
     expected = cell_plan(screen.trials_project(), screen.trials["b"].task, {})
     assert after == expected
+
+
+async def row_count_settles(user: User, expected: int) -> bool:
+    """チャートの再描画は非同期なので、割り当ての行の数が合うまで少し待つ。"""
+    for _ in range(40):
+        if len(list(user.find(marker="assign-row").elements)) == expected:
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+def three_task_project() -> Project:
+    project = two_task_project()
+    project.tasks.append(
+        Task(
+            "検証",
+            id="c",
+            planned_start=datetime(2026, 10, 19, 9),
+            planned_end=datetime(2026, 10, 21, 12),
+            assignees=[Assignee("鈴木")],
+        )
+    )
+    project.tasks.append(Task("終了済み", id="d", status=Status.DONE))
+    return project
+
+
+async def open_spare_task_screen(user: User) -> AssignScreen:
+    """a・b を開いた画面。c は足せる・d は終了済みで足せない。"""
+    screens: list[AssignScreen] = []
+
+    @ui.page("/")
+    def index() -> None:
+        project = three_task_project()
+        screen = AssignScreen(
+            project, project.tasks[:2], {}, on_confirm=lambda _t: None
+        )
+        screens.append(screen)
+        ui.button("open", on_click=screen.open).mark("open-screen")
+
+    await user.open("/")
+    user.find(marker="open-screen").click()
+    await user.should_see(marker="assign-screen")
+    return screens[0]
+
+
+async def test_add_task_appends_a_trial_and_focuses_it(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    screen.set_delay(3)
+    assert screen.add_task("c") is True
+    assert list(screen.trials) == ["a", "b", "c"] and screen.focus_id == "c"
+    assert screen.delay_days == 0 and screen.plans["c"] is not None
+    assert await row_count_settles(user, 3)
+    assert not is_dirty(screen.trials["c"])
+    assert not compare_changed(screen.compare_values()["a"])  # 比較の基準も作り直す
+
+
+async def test_add_task_refuses_unknown_duplicate_and_unassignable(
+    user: User,
+) -> None:
+    screen = await open_spare_task_screen(user)
+    assert screen.add_task("zzz") is False  # ない
+    assert screen.add_task("a") is False  # すでに入っている
+    assert screen.add_task("d") is False  # 終了済み
+    assert list(screen.trials) == ["a", "b"]
+
+
+async def test_remove_the_focused_task_moves_the_focus_to_the_first_left(
+    user: User,
+) -> None:
+    screen = await open_spare_task_screen(user)
+    screen.focus_on("b")
+    screen.set_delay(3)
+    screen.remove_task("b")  # 変更がないので確認なし
+    assert list(screen.trials) == ["a"] and screen.focus_id == "a"
+    assert "b" not in screen.plans and screen.delay_days == 0
+    assert await row_count_settles(user, 1)
+
+
+async def test_the_last_task_cannot_be_removed(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    screen.remove_task("b")
+    screen.remove_task("a")
+    assert list(screen.trials) == ["a"]
+
+
+async def test_removing_a_changed_task_asks_before_discarding_it(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    screen.trials["b"].task.name = "実装2"
+    screen.remove_task("b")
+    await user.should_see(marker="assign-drop-task")
+    assert "b" in screen.trials  # 答えるまでは外さない
+    user.find(marker="assign-drop-task-no").click()
+    assert "b" in screen.trials
+    screen.remove_task("b")
+    await user.should_see(marker="assign-drop-task")
+    user.find(marker="assign-drop-task-yes").click()
+    assert list(screen.trials) == ["a"]
+
+
+async def test_removing_a_task_keeps_a_needed_predecessor_hidden(user: User) -> None:
+    screens: list[AssignScreen] = []
+
+    @ui.page("/")
+    def index() -> None:
+        project = two_task_project()
+        project.tasks[1].predecessors = ["a"]  # b は a のあとに始まる
+        screen = AssignScreen(project, project.tasks, {}, on_confirm=lambda _t: None)
+        screens.append(screen)
+        ui.button("open", on_click=screen.open).mark("open-screen")
+
+    await user.open("/")
+    user.find(marker="open-screen").click()
+    await user.should_see(marker="assign-screen")
+    screen = screens[0]
+    screen.remove_task("a")
+    assert screen.chart is not None and "a" in screen.chart.options.excluded
+    assert "a" in screen.chart.task_filter.exclude  # 行を隠すのはフィルタ
+    assert await row_count_settles(user, 1)
+
+
+async def test_chips_follow_the_focus_and_the_remove_button_needs_two_tasks(
+    user: User,
+) -> None:
+    screen = await open_spare_task_screen(user)
+    await user.should_see(marker="assign-task-chip-a")
+    await user.should_see(marker="assign-task-chip-b")
+    user.find(marker="assign-task-chip-b").click()
+    assert screen.focus_id == "b"
+    user.find(marker="assign-task-remove-b").click()
+    assert list(screen.trials) == ["a"]
+    await user.should_not_see(marker="assign-task-remove-a")  # 最後の 1 件には出さない
+
+
+async def test_a_changed_task_chip_is_marked(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    chip = next(iter(user.find(marker="assign-task-chip-b").elements))
+    assert "●" not in str(chip.props.get("label", ""))
+    screen.trials["b"].task.name = "実装2"
+    screen.refresh()
+    chip = next(iter(user.find(marker="assign-task-chip-b").elements))
+    assert "●" in str(chip.props.get("label", ""))
+
+
+async def test_the_add_button_picks_from_the_addable_tasks(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    user.find(marker="assign-add-task").click()
+    await user.should_see(marker="assign-add-task-select")
+    select = next(iter(user.find(marker="assign-add-task-select").elements))
+    assert set(select.options) == {"c"}  # d は終了済みで出ない
+    select.set_value("c")
+    assert list(screen.trials) == ["a", "b", "c"] and screen.focus_id == "c"
+
+
+async def test_the_add_button_only_notifies_when_nothing_is_addable(
+    user: User,
+) -> None:
+    screen = await open_spare_task_screen(user)
+    screen.add_task("c")
+    user.find(marker="assign-add-task").click()
+    await user.should_see("足せるタスクがありません")
+    await user.should_not_see(marker="assign-add-task-select")
+
+
+async def test_header_values_name_the_focused_task_only_with_several_tasks(
+    user: User,
+) -> None:
+    screen = await open_spare_task_screen(user)
+    assert screen.task_prefix() == "〈設計〉: "
+    assert screen.shortage_label is not None
+    assert screen.shortage_label.text.startswith("〈設計〉: ")
+    screen.focus_on("b")
+    assert screen.shortage_label.text.startswith("〈実装〉: ")
+    screen.set_delay(2)
+    assert screen.shortage_label.text.startswith("〈実装〉: 開始が 2 日遅れると: ")
+    screen.remove_task("a")
+    assert screen.task_prefix() == ""
+    assert not screen.shortage_label.text.startswith("〈")
+
+
+async def test_adding_a_hidden_predecessor_shows_its_row(user: User) -> None:
+    screens: list[AssignScreen] = []
+
+    @ui.page("/")
+    def index() -> None:
+        project = two_task_project()
+        project.tasks[1].predecessors = ["a"]
+        screen = AssignScreen(
+            project, [project.tasks[1]], {}, on_confirm=lambda _t: None
+        )
+        screens.append(screen)
+        ui.button("open", on_click=screen.open).mark("open-screen")
+
+    await user.open("/")
+    user.find(marker="open-screen").click()
+    await user.should_see(marker="assign-screen")
+    screen = screens[0]
+    assert screen.chart is not None and "a" in screen.chart.task_filter.exclude
+    screen.add_task("a")
+    assert "a" not in screen.chart.task_filter.exclude
+    assert await row_count_settles(user, 2)
+
+
+async def test_add_and_remove_close_the_rate_popup_state(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    screen.rate_target = ("田中", 0, None)
+    screen.add_task("c")
+    assert screen.rate_target is None
+    screen.rate_target = ("鈴木", 0, None)
+    screen.remove_task("c")
+    assert screen.rate_target is None
