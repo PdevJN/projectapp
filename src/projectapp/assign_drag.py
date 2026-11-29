@@ -60,6 +60,7 @@ ASSIGN_DRAG_JS = """
       name: source,
       week: Number(el.dataset.week),
       day: day === undefined || day === "" ? null : Number(day),
+      task: el.dataset.task || null,
     };
     source = null;
     emitEvent("assign_drop_member", message);
@@ -106,9 +107,12 @@ ASSIGN_DRAG_JS = """
     if (event.buttons === 0) { cancelSwipe(); return; }
     const cell = cellOf(event);
     if (!cell) return;
+    if (cell.dataset.task !== swipeFrom.dataset.task) return;  // 別のタスクの行へはまたがない
     if (cell !== swipeFrom) swiping = true;
     clearSwipe();
-    const cells = Array.from(document.querySelectorAll("[data-assign-cell]"));
+    const cells = Array.from(document.querySelectorAll("[data-assign-cell]")).filter(
+      (el) => el.dataset.task === swipeFrom.dataset.task,
+    );
     let a = cells.indexOf(swipeFrom);
     let b = cells.indexOf(cell);
     if (a < 0 || b < 0) return;
@@ -127,7 +131,12 @@ ASSIGN_DRAG_JS = """
     clearSwipe();
     const cell = cellOf(event);
     if (!moved || !cell || cell === start) return;
-    emitEvent("assign_select_range", { first: place(start), last: place(cell) });
+    if (cell.dataset.task !== start.dataset.task) return;
+    emitEvent("assign_select_range", {
+      task: start.dataset.task || null,
+      first: place(start),
+      last: place(cell),
+    });
   });
 })();
 """

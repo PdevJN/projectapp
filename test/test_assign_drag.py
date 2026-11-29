@@ -70,7 +70,7 @@ console.log(JSON.stringify({ emitted, prevented }));
     out = json.loads(result.stdout.strip().splitlines()[-1])
     assert out["prevented"] is True
     assert out["emitted"] == [
-        ["assign_drop_member", {"name": "鈴木", "week": 2, "day": 3}]
+        ["assign_drop_member", {"name": "鈴木", "week": 2, "day": 3, "task": None}]
     ]
 
 
@@ -146,11 +146,19 @@ console.log(JSON.stringify({ emitted, marked, afterUp }));
     assert out["emitted"] == [
         [
             ASSIGN_SELECT_EVENT,
-            {"first": {"week": 0, "day": None}, "last": {"week": 1, "day": 2}},
+            {
+                "task": None,
+                "first": {"week": 0, "day": None},
+                "last": {"week": 1, "day": 2},
+            },
         ],
         [
             ASSIGN_SELECT_EVENT,
-            {"first": {"week": 2, "day": None}, "last": {"week": 1, "day": 1}},
+            {
+                "task": None,
+                "first": {"week": 2, "day": None},
+                "last": {"week": 1, "day": 1},
+            },
         ],
     ]
 
@@ -210,3 +218,12 @@ console.log(JSON.stringify({ emitted, marked }));
     out = json.loads(result.stdout)
     assert out["emitted"] == []
     assert out["marked"] == 0
+
+
+def test_cells_carry_their_task_and_the_events_report_it() -> None:
+    assert "dataset.task" in ASSIGN_DRAG_JS
+    assert "task:" in ASSIGN_DRAG_JS
+
+
+def test_a_swipe_does_not_cross_into_another_tasks_row() -> None:
+    assert "swipeFrom.dataset.task" in ASSIGN_DRAG_JS

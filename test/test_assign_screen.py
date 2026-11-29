@@ -1425,3 +1425,32 @@ async def test_one_task_title_has_no_suffix_and_duplicate_ids_collapse(
         project, [project.tasks[0], project.tasks[0]], {}, on_confirm=lambda _t: None
     )
     assert list(screen.trials) == ["a"] and screen.title_text() == "設計"
+
+
+async def test_every_trial_task_gets_its_own_assignment_row(user: User) -> None:
+    await open_two_task_screen(user)
+    assert len(list(user.find(marker="assign-row").elements)) == 2
+
+
+async def test_dropping_on_the_second_row_changes_only_that_task(user: User) -> None:
+    screen, _ = await open_two_task_screen(user)
+    screen.drop_member("鈴木", 0, None, "b")
+    assert screen.focus_id == "b"
+    assert [a.name for a in screen.trials["b"].task.weekly_crew[0]] == ["田中", "鈴木"]
+    assert screen.trials["a"].task.weekly_crew == []  # 設計は変えない
+    assert is_dirty(screen.trials["b"]) and not is_dirty(screen.trials["a"])
+
+
+async def test_each_task_keeps_its_own_cell_origin(user: User) -> None:
+    screen, _ = await open_two_task_screen(user)
+    a, b = screen.plans["a"], screen.plans["b"]
+    assert a is not None and b is not None
+    assert a.origin == date(2026, 10, 6) and b.origin == date(2026, 10, 12)
+
+
+async def test_a_range_selection_belongs_to_the_focused_task_only(user: User) -> None:
+    screen, _ = await open_two_task_screen(user)
+    screen.select_range((0, None), (0, None), "b")
+    assert screen.focus_id == "b" and screen.selection == ((0, None), (0, None))
+    screen.focus_on("a")
+    assert screen.selection is None
