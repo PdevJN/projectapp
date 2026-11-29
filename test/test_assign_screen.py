@@ -1484,3 +1484,19 @@ async def test_the_load_counts_every_trial_task(user: User) -> None:
     loaded = screen.load_project()
     assert [a.name for a in loaded.task_map()["b"].assignees] == ["鈴木"]
     assert [a.name for a in screen.project.task_map()["b"].assignees] == ["田中"]
+
+
+async def test_confirm_passes_every_trial_and_closes(user: User) -> None:
+    screen, confirmed = await open_two_task_screen(user)
+    screen.trials["b"].task.name = "実装2"
+    user.find(marker="assign-confirm").click()
+    assert [t.task.id for t in confirmed] == ["a", "b"]
+    assert screen.dialog is not None and screen.dialog.value is False
+
+
+async def test_cancel_asks_when_any_one_task_changed(user: User) -> None:
+    screen, confirmed = await open_two_task_screen(user)
+    screen.trials["b"].task.name = "実装2"
+    user.find(marker="assign-cancel").click()
+    await user.should_see(marker="assign-discard")
+    assert confirmed == []
