@@ -10165,3 +10165,48 @@ async def test_the_gantt_assign_action_opens_the_screen_with_every_selected_task
     await user.should_see(marker="assign-screen")
     assert view.assign_screen is not None
     assert list(view.assign_screen.trials) == [first.id, second.id]
+
+
+async def test_open_assign_member_passes_that_persons_assignable_tasks(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    mine = Task("田中の作業", id="mine", assignees=[Assignee("田中")])
+    done = Task(
+        "田中の終了済み", id="done", assignees=[Assignee("田中")], status=Status.DONE
+    )
+    other = Task("鈴木の作業", id="other", assignees=[Assignee("鈴木")])
+    view.project.tasks.extend([mine, done, other])
+    view.open_assign_member("田中")
+    assert view.assign_screen is not None
+    assert [
+        tid for tid in view.assign_screen.trials if tid in {"mine", "done", "other"}
+    ] == ["mine"]
+
+
+async def test_the_dashboard_list_button_opens_the_screen_with_the_whole_list(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    view.project.members = [Member("田中", 1.0), Member("鈴木", 1.0)]
+    view.mark_clean()
+    await open_dashboard(user, view)
+    await user.should_see(marker="dashboard-due-assign-all")
+    due_ids = (
+        [row.task_id for row in view.dashboard_view.data.due]
+        if view.dashboard_view.data
+        else []
+    )
+    assert due_ids
+    user.find(marker="dashboard-due-assign-all").click()
+    await user.should_see(marker="assign-screen")
+    assert view.assign_screen is not None
+    assert set(view.assign_screen.trials) <= set(due_ids)
+
+
+async def test_open_assign_member_without_tasks_does_not_open_the_screen(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_dashboard_view(user, tmp_path)
+    view.open_assign_member("いない人")
+    assert view.assign_screen is None

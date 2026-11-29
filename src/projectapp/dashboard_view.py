@@ -606,7 +606,15 @@ class DashboardView:
         on_rebalance: Callable[[str], object] | None = None,
         on_assign_screen: Callable[[str], object] | None = None,
         assignable: Callable[[str], bool] | None = None,
+        on_assign_many: Callable[[list[str]], object] | None = None,
+        on_assign_member: Callable[[str], object] | None = None,
+        member_assignable: Callable[[str], bool] | None = None,
     ) -> None:
+        self.member_assignable = (
+            member_assignable  # その人にアサインできるタスクがあるか
+        )
+        self.on_assign_many = on_assign_many  # `この一覧をアサイン...`(要望 169 段階 4)
+        self.on_assign_member = on_assign_member  # `この人のタスクをアサイン...`
         self.on_assign_screen = on_assign_screen  # 右クリック`アサイン...`(要望 168)
         self.assignable = assignable  # アサインの対象にできるタスクか(なければすべて)
         self.on_try_on_gantt = on_try_on_gantt
@@ -1164,7 +1172,12 @@ class DashboardView:
                 ui.label("チーム別").classes("text-subtitle2")
                 for row in progress.by_team:
                     self.member_progress_row(row, "dashboard-team-row")
-            ui.label("遅れ").classes("text-subtitle2")
+            with ui.row().classes("items-center no-wrap gap-2"):
+                ui.label("遅れ").classes("text-subtitle2")
+                self.assign_list_button(
+                    [row.task_id for row in progress.overdue],
+                    "dashboard-overdue-assign-all",
+                )
             if not progress.overdue:
                 ui.label("なし").classes("text-grey").mark("dashboard-overdue-none")
             for index, row in enumerate(progress.overdue):
@@ -1197,9 +1210,14 @@ class DashboardView:
         """今も続いている着工遅れの一覧(日数の多い順)。なければ見出しごと出さない。文字の色は設定の帯の色。"""
         if not progress.start_delay_enabled or not progress.start_delays:
             return
-        ui.label("着工遅れ").classes("text-subtitle2").mark(
-            "dashboard-start-delay-title"
-        )
+        with ui.row().classes("items-center no-wrap gap-2"):
+            ui.label("着工遅れ").classes("text-subtitle2").mark(
+                "dashboard-start-delay-title"
+            )
+            self.assign_list_button(
+                [row.task_id for row in progress.start_delays],
+                "dashboard-start-delay-assign-all",
+            )
         for index, row in enumerate(progress.start_delays):
             with ui.row().classes("w-full items-center no-wrap gap-2") as line:
                 self.assign_menu(
@@ -1229,6 +1247,32 @@ class DashboardView:
                 marker
             )
 
+    def assign_list_button(self, task_ids: list[str], marker: str) -> None:
+        """一覧の見出しの`この一覧をアサイン...`。一覧のアサインできるタスクをまとめて、アサイン画面に渡す(要望 169 段階 4)。"""
+        handler = self.on_assign_many
+        ids = [
+            tid
+            for tid in dict.fromkeys(task_ids)
+            if tid and (self.assignable is None or self.assignable(tid))
+        ]
+        if handler is None or not ids:
+            return
+        ui.button("この一覧をアサイン...", on_click=lambda _=None: handler(ids)).props(
+            "flat dense size=sm no-caps"
+        ).mark(marker)
+
+    def member_assign_menu(self, element: ui.element, name: str, marker: str) -> None:
+        """人の行の右クリックに`この人のタスクをアサイン...`を付ける(要望 169 段階 4)。"""
+        handler = self.on_assign_member
+        if handler is None or name == UNASSIGNED:
+            return
+        if self.member_assignable is not None and not self.member_assignable(name):
+            return  # 担当のタスクがない人には出さない
+        with element, ui.context_menu():
+            ui.menu_item(
+                "この人のタスクをアサイン...", on_click=lambda _=None: handler(name)
+            ).mark(marker)
+
     def edit_toggle(self) -> None:
         ui.checkbox(
             "割り当てを編集",
@@ -1256,6 +1300,20 @@ class DashboardView:
                                 "dashboard-unassigned-chip",
                                 more_marker="dashboard-unassigned-more",
                             )
+                    self.assign_list_button(
+                        [t.id for t in progress.unassigned],
+                        "dashboard-unassigned-assign-all",
+                    )
+            if progress.warning_tasks:
+                with ui.row().classes("items-center no-wrap gap-1"):
+                    warning_icon("dashboard-warning-list-icon")
+                    ui.label(f"警告 {len(progress.warning_tasks)}件").classes(
+                        "text-caption"
+                    )
+                    self.assign_list_button(
+                        [t.id for t in progress.warning_tasks],
+                        "dashboard-warning-assign-all",
+                    )
             self.edit_toggle()
         if self.assign_mode and progress.unassigned:
             with ui.row().classes("w-full gap-1"):
@@ -1317,9 +1375,12 @@ class DashboardView:
         self, row: MemberProgress, marker: str = "dashboard-member"
     ) -> None:
         with ui.column().classes("w-full gap-1"):
-            with ui.row().classes("items-center no-wrap gap-2"):
+            with ui.row().classes("items-center no-wrap gap-2") as name_row:
                 if marker == "dashboard-member":  # チーム別の行はメンバーではない
                     self.member_icon(row.name, f"{marker}-icon-{row.name}")
+                    self.member_assign_menu(
+                        name_row, row.name, f"dashboard-member-assign-{row.name}"
+                    )
                 ui.label(row.name)
                 if row.over_limit:
                     warning_icon(f"{marker}-limit-{row.name}").tooltip(
@@ -1397,8 +1458,11 @@ class DashboardView:
         over = stats.overload_days > 0
         with ui.row().classes("w-full items-center gap-x-3 gap-y-0"):
             with ui.column().classes("gap-0").style("width: 9rem; flex: none"):
-                with ui.row().classes("items-center no-wrap gap-2"):
+                with ui.row().classes("items-center no-wrap gap-2") as name_row:
                     self.member_icon(name, f"dashboard-load-icon-{name}")
+                    self.member_assign_menu(
+                        name_row, name, f"dashboard-load-assign-{name}"
+                    )
                     ui.label(name).classes("cursor-pointer ellipsis").on(
                         "click", lambda _=None, n=name: self.pick_member(n)
                     ).mark(f"dashboard-load-name-{name}")
@@ -2004,6 +2068,9 @@ class DashboardView:
             if not data.due:
                 empty_message("dashboard-empty-due")
                 return
+            self.assign_list_button(
+                [row.task_id for row in data.due], "dashboard-due-assign-all"
+            )
             for index, row in enumerate(data.due):
                 color = " text-negative" if row.overdue else ""
                 line = ui.row().classes("w-full items-center no-wrap gap-2")
