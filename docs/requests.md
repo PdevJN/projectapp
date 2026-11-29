@@ -2403,7 +2403,7 @@ CSV の取り込みで読んだメモは、すぐ`notes/<ファイル名の stem
 要望 168 は、右クリックした 1 つのタスクだけを対象にする(2026-11-22 に決めた)。複数のタスクにすると、同じメンバーの割り当てが重なるので、試算の持ち方(複数タスクのコピー・メンバーの負荷の連動)から決める必要がある。要望 168 の段階 2〜3 が済んでから設計する。
 
 ### 状態
-段階 1 実装済み(`feature/request-169-assign-multi`。実機確認待ち)。設計: `docs/superpowers/specs/2026-11-29-assign-multi-task-design.md`。計画: `docs/superpowers/plans/2026-11-29-assign-multi-task-stage1.md`。段階 2(タスクのチップ・足す・外す)・3(負荷の合算・ガントチャートの複数選択)・4(メンバー・ダッシュボードの入口)は未着手。段階 1 には画面上の複数の入口がないので、`User`シミュレーションのテストで確かめた(実機では`view.open_assign_screen([id1, id2])`を呼ぶ)。
+段階 1 は PR #288 でマージ済み。段階 2(タスクのチップ・足す・外す)は実装済み(`feature/request-169-stage2`。実機確認待ち。計画: `docs/superpowers/plans/2026-11-29-assign-multi-task-stage2.md`)。設計: `docs/superpowers/specs/2026-11-29-assign-multi-task-design.md`。計画: `docs/superpowers/plans/2026-11-29-assign-multi-task-stage1.md`。段階 3(負荷の合算・ガントチャートの複数選択)・4(メンバー・ダッシュボードの入口)は未着手。段階 1 には画面上の複数の入口がないので、`User`シミュレーションのテストで確かめた(実機では`view.open_assign_screen([id1, id2])`を呼ぶ)。
 
 ## 要望 170: ガントチャートの日の幅を変えられるようにする(特にアサイン画面の日ごとの週)(2026-11-22 に受領。関連: 要望 168・148・143)
 
