@@ -243,10 +243,10 @@ class AssignScreen:
         if self.rate_dialog is not None:
             self.rate_dialog.close()
         if self.chart is not None:
-            self.chart.options = replace(
-                self.chart.options,
-                excluded=trials_hidden_ids(self.project, list(self.trials.values())),
-            )
+            hidden = trials_hidden_ids(self.project, list(self.trials.values()))
+            self.chart.options = replace(self.chart.options, excluded=hidden)
+            # 行を隠すのは`task_filter.exclude`(`set_options`だけが`options`から作る)。続く`refresh`が描き直す
+            self.chart.task_filter = replace(self.chart.task_filter, exclude=hidden)
 
     def add_task(self, task_id: str) -> bool:
         """`タスクを足す`: アサインできて、まだ入っていないタスクを試算に加え、フォーカスにする。"""

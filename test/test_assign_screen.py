@@ -1653,6 +1653,7 @@ async def test_removing_a_task_keeps_a_needed_predecessor_hidden(user: User) -> 
     screen = screens[0]
     screen.remove_task("a")
     assert screen.chart is not None and "a" in screen.chart.options.excluded
+    assert "a" in screen.chart.task_filter.exclude  # 行を隠すのはフィルタ
     assert await row_count_settles(user, 1)
 
 
@@ -1713,3 +1714,36 @@ async def test_header_values_name_the_focused_task_only_with_several_tasks(
     screen.remove_task("a")
     assert screen.task_prefix() == ""
     assert not screen.shortage_label.text.startswith("〈")
+
+
+async def test_adding_a_hidden_predecessor_shows_its_row(user: User) -> None:
+    screens: list[AssignScreen] = []
+
+    @ui.page("/")
+    def index() -> None:
+        project = two_task_project()
+        project.tasks[1].predecessors = ["a"]
+        screen = AssignScreen(
+            project, [project.tasks[1]], {}, on_confirm=lambda _t: None
+        )
+        screens.append(screen)
+        ui.button("open", on_click=screen.open).mark("open-screen")
+
+    await user.open("/")
+    user.find(marker="open-screen").click()
+    await user.should_see(marker="assign-screen")
+    screen = screens[0]
+    assert screen.chart is not None and "a" in screen.chart.task_filter.exclude
+    screen.add_task("a")
+    assert "a" not in screen.chart.task_filter.exclude
+    assert await row_count_settles(user, 2)
+
+
+async def test_add_and_remove_close_the_rate_popup_state(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    screen.rate_target = ("田中", 0, None)
+    screen.add_task("c")
+    assert screen.rate_target is None
+    screen.rate_target = ("鈴木", 0, None)
+    screen.remove_task("c")
+    assert screen.rate_target is None
