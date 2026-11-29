@@ -1,15 +1,19 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from projectapp.assign_trial import (
+    CellPlan,
     addable_tasks,
     apply_trial,
     is_assignable,
     is_dirty,
     start_trial,
     trial_project,
+    trials_assignee_names,
     trials_hidden_ids,
+    trials_load_period,
     trials_project,
 )
+from projectapp.dashboard import Period
 from projectapp.models import (
     Assignee,
     Member,
@@ -207,3 +211,30 @@ def test_addable_tasks_skips_trial_done_and_non_normal_tasks() -> None:
     )
     trials = {"a": start_trial(proj.tasks[0])}
     assert [t.id for t in addable_tasks(proj, trials)] == ["b"]
+
+
+def test_trials_assignee_names_are_first_seen_and_unique() -> None:
+    a = Task("a", id="a", assignees=[Assignee("田中"), Assignee("鈴木")])
+    b = Task("b", id="b", assignees=[Assignee("鈴木"), Assignee("佐藤")])
+    trials = [start_trial(a), start_trial(b)]
+    assert trials_assignee_names(trials) == ["田中", "鈴木", "佐藤"]
+
+
+def test_trials_load_period_is_the_union_of_the_planned_cells() -> None:
+    a = Task("a", id="a", weekly_crew=[[Assignee("田中")]])
+    b = Task("b", id="b", weekly_crew=[[Assignee("田中")]] * 3)
+    c = Task("c", id="c")  # 開始日がなく、セルを持たない
+    trials = {t.id: start_trial(t) for t in (a, b, c)}
+    plans = {
+        "a": CellPlan(date(2026, 10, 5), 1),
+        "b": CellPlan(date(2026, 10, 12), 2),
+        "c": None,
+    }
+    assert trials_load_period(trials, plans) == Period(
+        date(2026, 10, 5), date(2026, 10, 12) + timedelta(days=3 * 7 - 1)
+    )  # b は weekly_crew が 3 週なので 3 週ぶん
+
+
+def test_trials_load_period_is_none_without_any_plan() -> None:
+    task = Task("c", id="c")
+    assert trials_load_period({"c": start_trial(task)}, {"c": None}) is None

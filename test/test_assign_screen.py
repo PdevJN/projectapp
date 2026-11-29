@@ -15,7 +15,12 @@ from projectapp.assign_screen import (
     row_height,
     select_on_active,
 )
-from projectapp.assign_trial import AssignTrial, cell_plan, is_dirty
+from projectapp.assign_trial import (
+    AssignTrial,
+    cell_plan,
+    is_dirty,
+    trials_assignee_names,
+)
 from projectapp.gantt import GanttActions, GanttChart
 from projectapp.models import Assignee, Member, Project, Status, Task
 from projectapp.shortage import compare_changed
@@ -1747,3 +1752,24 @@ async def test_add_and_remove_close_the_rate_popup_state(user: User) -> None:
     screen.rate_target = ("鈴木", 0, None)
     screen.remove_task("c")
     assert screen.rate_target is None
+
+
+async def test_the_load_panel_lists_every_trial_assignee_once(user: User) -> None:
+    screen, _ = await open_two_task_screen(user)  # a・b の担当はどちらも田中
+    screen.trials["b"].task.assignees = [Assignee("田中"), Assignee("鈴木")]
+    screen.refresh()
+    assert trials_assignee_names(screen.trials.values()) == ["田中", "鈴木"]
+    await user.should_see(marker="assign-load-toggle-鈴木")
+    assert len(list(user.find(marker="assign-load-toggle-田中").elements)) == 1
+
+
+async def test_the_load_period_spans_every_task_and_ignores_the_focus(
+    user: User,
+) -> None:
+    screen, _ = await open_two_task_screen(user)
+    period = screen.load_period()
+    assert period is not None
+    assert period.start == date(2026, 10, 6)  # a の原点
+    assert period.end >= date(2026, 10, 12) + timedelta(days=6)  # b のセルまで
+    screen.focus_on("b")
+    assert screen.load_period() == period  # フォーカスで変わらない
