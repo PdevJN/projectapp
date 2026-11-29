@@ -53,8 +53,10 @@ from projectapp.assign_trial import (
     AssignTrial,
     CellPlan,
     TeamGroup,
+    addable_tasks,
     apply_trial,
     cell_plan,
+    is_assignable,
     is_dirty,
     start_trial,
     team_groups,
@@ -170,6 +172,8 @@ class AssignScreen:
         self.chart: GanttChart | None = None
         self.width_toggle: ui.toggle | None = None
         self.dialog: ui.dialog | None = None
+        self.screen_card: ui.card | None = None
+        self.chips_box: ui.element | None = None
         self.client_id = ""
         self.members_box: ui.element | None = None
         self.rate_target: tuple[str, int, int | None] | None = None
@@ -213,16 +217,80 @@ class AssignScreen:
         name = self.trial.task.name
         return f"{name}(ほか {extra} 件)" if extra else name
 
-    def focus_on(self, task_id: str | None) -> None:
-        """行のイベントを受けたタスクをフォーカスにする。開始が遅れたときの仮定と範囲選択は、フォーカスごとなので捨てる。"""
-        if task_id is None or task_id == self.focus_id or task_id not in self.trials:
-            return
+    def set_focus(self, task_id: str) -> None:
+        """フォーカスを移す(再描画はしない)。開始が遅れたときの仮定と範囲選択は、フォーカスごとなので捨てる。"""
         self.focus_id = task_id
         self.selection = None
         self.rate_target = None
         self.delay_days = 0
         if self.delay_input is not None:
             self.delay_input.set_value(0)  # `set_delay`が同じ値として何もしない
+
+    def focus_on(self, task_id: str | None) -> None:
+        """行のイベントを受けたタスクをフォーカスにする。"""
+        if task_id is None or task_id == self.focus_id or task_id not in self.trials:
+            return
+        self.set_focus(task_id)
+        self.refresh()
+
+    def reset_trial_set(self) -> None:
+        """試算のタスクが増減したときの後始末: 前後の比較の基準・範囲選択・率のポップアップ・先行タスクの非表示を直す。"""
+        self.untouched_project = None  # 試算のタスクの組が変わるので、最初の比較で作り直す
+        self.selection = None
+        self.rate_target = None
+        if self.rate_dialog is not None:
+            self.rate_dialog.close()
+        if self.chart is not None:
+            self.chart.options = replace(
+                self.chart.options,
+                excluded=trials_hidden_ids(self.project, list(self.trials.values())),
+            )
+
+    def add_task(self, task_id: str) -> bool:
+        """`タスクを足す`: アサインできて、まだ入っていないタスクを試算に加え、フォーカスにする。"""
+        task = self.project.task_map().get(task_id)
+        if task is None or task_id in self.trials or not is_assignable(task):
+            return False
+        self.trials[task_id] = start_trial(task)
+        self.plans[task_id] = None  # `refresh`が求める
+        self.set_focus(task_id)
+        self.reset_trial_set()
+        self.refresh()
+        return True
+
+    def remove_task(self, task_id: str) -> None:
+        """タスクを画面から外す。最後の 1 件は外せない。変更があるときは、捨てる確認を出す。"""
+        if task_id not in self.trials or len(self.trials) == 1:
+            return
+        trial = self.trials[task_id]
+        if not is_dirty(trial):
+            self.drop_task(task_id)
+            return
+        with (
+            self.screen_card or nullcontext(),
+            disposable(ui.dialog()) as ask,
+            ui.card().mark("assign-drop-task"),
+        ):
+            ui.label(f"「{trial.task.name}」の変更を捨てて、外しますか?")
+            with ui.row():
+                ui.button("戻る", on_click=ask.close).props("flat").mark(
+                    "assign-drop-task-no"
+                )
+                ui.button(
+                    "捨てて外す",
+                    on_click=lambda t=task_id: (ask.close(), self.drop_task(t)),
+                ).props("color=negative").mark("assign-drop-task-yes")
+        ask.open()
+
+    def drop_task(self, task_id: str) -> None:
+        """確認なしで外す。フォーカス中を外したら、残りの先頭をフォーカスにする。"""
+        if task_id not in self.trials or len(self.trials) == 1:
+            return
+        del self.trials[task_id]
+        self.plans.pop(task_id, None)
+        if self.focus_id == task_id:
+            self.set_focus(next(iter(self.trials)))
+        self.reset_trial_set()
         self.refresh()
 
     def open(self, parent: ui.element | None = None) -> None:
@@ -253,9 +321,10 @@ class AssignScreen:
             ui.card()
             .classes("w-full h-full no-wrap")
             .style("overflow-y: auto")
-            .mark("assign-screen"),
+            .mark("assign-screen") as card,
         ):
             self.dialog = dialog
+            self.screen_card = card
             dialog.on("escape-key", lambda _e: self.cancel())
             with ui.row().classes("w-full items-center gap-4").style("flex: none"):
                 self.title_label = (
