@@ -235,7 +235,9 @@ class AssignScreen:
 
     def reset_trial_set(self) -> None:
         """試算のタスクが増減したときの後始末: 前後の比較の基準・範囲選択・率のポップアップ・先行タスクの非表示を直す。"""
-        self.untouched_project = None  # 試算のタスクの組が変わるので、最初の比較で作り直す
+        self.untouched_project = (
+            None  # 試算のタスクの組が変わるので、最初の比較で作り直す
+        )
         self.selection = None
         self.rate_target = None
         if self.rate_dialog is not None:
@@ -382,6 +384,12 @@ class AssignScreen:
                 ui.button("確定", on_click=self.confirm).props("color=primary").mark(
                     "assign-confirm"
                 )
+            self.chips_box = (
+                ui.row()
+                .classes("w-full items-center gap-2")
+                .style("flex: none")
+                .mark("assign-task-chips")
+            )
             with (
                 ui.row()
                 .classes("w-full no-wrap gap-2")
@@ -411,6 +419,7 @@ class AssignScreen:
                     )
             self.build_load_panel()
             self.build_rate_popup()
+        self.render_task_chips()
         self.render_shortage()
         self.render_required_rate()
         self.render_compare()
@@ -916,6 +925,72 @@ class AssignScreen:
             " min-height: 16px; padding: 0 4px"
         ).mark(f"assign-daily-{week}")
 
+    def render_task_chips(self) -> None:
+        """ヘッダーのタスクのチップの列。フォーカス中は塗り、変更のあるタスクには`●`。`×`は 2 件以上のときだけ。"""
+        box = self.chips_box
+        if box is None:
+            return
+        box.clear()
+        many = len(self.trials) > 1
+        with box:
+            for tid, trial in self.trials.items():
+                dirty = is_dirty(trial)
+                label = f"● {trial.task.name}" if dirty else trial.task.name
+                focused = tid == self.focus_id
+                with ui.element("div").classes("row items-center no-wrap gap-0"):
+                    chip = (
+                        ui.button(label, on_click=lambda t=tid: self.focus_on(t))
+                        .props(
+                            "dense no-caps size=sm color=primary"
+                            + (" unelevated" if focused else " outline")
+                        )
+                        .mark(f"assign-task-chip-{tid}")
+                    )
+                    if dirty:
+                        chip.tooltip("変更あり")
+                    if many:
+                        ui.button(
+                            icon="close", on_click=lambda t=tid: self.remove_task(t)
+                        ).props("flat dense round size=xs").mark(
+                            f"assign-task-remove-{tid}"
+                        )
+            ui.button("タスクを足す", icon="add", on_click=self.open_add_task).props(
+                "flat dense no-caps size=sm"
+            ).mark("assign-add-task")
+
+    def open_add_task(self) -> None:
+        """`タスクを足す`: アサインできて、まだ入っていないタスクを選ぶ一覧を開く。"""
+        candidates = addable_tasks(self.project, self.trials)
+        if not candidates:
+            ui.notify("足せるタスクがありません", type="info")
+            return
+
+        def pick(value: object) -> None:
+            if isinstance(value, str):
+                ask.close()
+                self.add_task(value)
+
+        with (
+            self.screen_card or nullcontext(),
+            disposable(ui.dialog()) as ask,
+            ui.card().mark("assign-add-task-dialog"),
+        ):
+            ui.select(
+                {task.id: task.name for task in candidates},
+                label="足すタスク",
+                with_input=True,
+                on_change=lambda e: pick(e.value),
+            ).classes("w-64").mark("assign-add-task-select")
+            ui.button("閉じる", on_click=ask.close).props("flat")
+        ask.open()
+
+    def task_prefix(self) -> str:
+        """2 件以上のとき、ヘッダーの値がどのタスクのものかを示す先頭の断り書き。"""
+        return f"〈{self.trial.task.name}〉: " if len(self.trials) > 1 else ""
+
+    def prefix(self) -> str:
+        return self.task_prefix() + self.delay_prefix()
+
     # --- 操作 ---
 
     def delay_prefix(self) -> str:
@@ -958,12 +1033,12 @@ class AssignScreen:
             delay_days=self.delay_days,
         )
         if isinstance(value, str):
-            label.set_text(f"{self.delay_prefix()}不足は出せません: {value}")
+            label.set_text(f"{self.prefix()}不足は出せません: {value}")
             label.classes(replace="text-body2 text-grey")
             label.style(replace="")
             label.props(remove="title")
             return
-        label.set_text(self.delay_prefix() + shortage_text(value))
+        label.set_text(self.prefix() + shortage_text(value))
         color = "text-body2" + (" text-bold" if value.kind == "不足" else "")
         label.classes(replace=color)
         label.style(
@@ -986,7 +1061,7 @@ class AssignScreen:
         if isinstance(value, str):
             label.set_visibility(False)
             return
-        label.set_text(self.delay_prefix() + required_rate_text(value))
+        label.set_text(self.prefix() + required_rate_text(value))
         label.style(
             replace="color: var(--warning)"
             if value.factor is None
@@ -1049,7 +1124,7 @@ class AssignScreen:
         if not compare_changed(value):
             label.set_visibility(False)
             return
-        label.set_text(compare_text(value))
+        label.set_text(self.task_prefix() + compare_text(value))
         label.props(f'title="{compare_hint(value)}"')
         label.set_visibility(True)
 
@@ -1069,6 +1144,7 @@ class AssignScreen:
             self.members_box.clear()
             with self.members_box:
                 self.members_content(team_groups(self.project))
+        self.render_task_chips()
         self.render_load()
         self.render_shortage(trial)
         self.render_required_rate(trial)

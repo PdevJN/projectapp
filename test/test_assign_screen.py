@@ -1570,7 +1570,9 @@ async def open_spare_task_screen(user: User) -> AssignScreen:
     @ui.page("/")
     def index() -> None:
         project = three_task_project()
-        screen = AssignScreen(project, project.tasks[:2], {}, on_confirm=lambda _t: None)
+        screen = AssignScreen(
+            project, project.tasks[:2], {}, on_confirm=lambda _t: None
+        )
         screens.append(screen)
         ui.button("open", on_click=screen.open).mark("open-screen")
 
@@ -1652,3 +1654,62 @@ async def test_removing_a_task_keeps_a_needed_predecessor_hidden(user: User) -> 
     screen.remove_task("a")
     assert screen.chart is not None and "a" in screen.chart.options.excluded
     assert await row_count_settles(user, 1)
+
+
+async def test_chips_follow_the_focus_and_the_remove_button_needs_two_tasks(
+    user: User,
+) -> None:
+    screen = await open_spare_task_screen(user)
+    await user.should_see(marker="assign-task-chip-a")
+    await user.should_see(marker="assign-task-chip-b")
+    user.find(marker="assign-task-chip-b").click()
+    assert screen.focus_id == "b"
+    user.find(marker="assign-task-remove-b").click()
+    assert list(screen.trials) == ["a"]
+    await user.should_not_see(marker="assign-task-remove-a")  # 最後の 1 件には出さない
+
+
+async def test_a_changed_task_chip_is_marked(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    chip = next(iter(user.find(marker="assign-task-chip-b").elements))
+    assert "●" not in str(chip.props.get("label", ""))
+    screen.trials["b"].task.name = "実装2"
+    screen.refresh()
+    chip = next(iter(user.find(marker="assign-task-chip-b").elements))
+    assert "●" in str(chip.props.get("label", ""))
+
+
+async def test_the_add_button_picks_from_the_addable_tasks(user: User) -> None:
+    screen = await open_spare_task_screen(user)
+    user.find(marker="assign-add-task").click()
+    await user.should_see(marker="assign-add-task-select")
+    select = next(iter(user.find(marker="assign-add-task-select").elements))
+    assert set(select.options) == {"c"}  # d は終了済みで出ない
+    select.set_value("c")
+    assert list(screen.trials) == ["a", "b", "c"] and screen.focus_id == "c"
+
+
+async def test_the_add_button_only_notifies_when_nothing_is_addable(
+    user: User,
+) -> None:
+    screen = await open_spare_task_screen(user)
+    screen.add_task("c")
+    user.find(marker="assign-add-task").click()
+    await user.should_see("足せるタスクがありません")
+    await user.should_not_see(marker="assign-add-task-select")
+
+
+async def test_header_values_name_the_focused_task_only_with_several_tasks(
+    user: User,
+) -> None:
+    screen = await open_spare_task_screen(user)
+    assert screen.task_prefix() == "〈設計〉: "
+    assert screen.shortage_label is not None
+    assert screen.shortage_label.text.startswith("〈設計〉: ")
+    screen.focus_on("b")
+    assert screen.shortage_label.text.startswith("〈実装〉: ")
+    screen.set_delay(2)
+    assert screen.shortage_label.text.startswith("〈実装〉: 開始が 2 日遅れると: ")
+    screen.remove_task("a")
+    assert screen.task_prefix() == ""
+    assert not screen.shortage_label.text.startswith("〈")
