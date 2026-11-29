@@ -1,5 +1,5 @@
 import inspect
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from nicegui import ui
 from nicegui.testing import User
@@ -1454,3 +1454,33 @@ async def test_a_range_selection_belongs_to_the_focused_task_only(user: User) ->
     assert screen.focus_id == "b" and screen.selection == ((0, None), (0, None))
     screen.focus_on("a")
     assert screen.selection is None
+
+
+async def test_compare_values_cover_every_trial_task(user: User) -> None:
+    screen, _ = await open_two_task_screen(user)
+    values = screen.compare_values()
+    assert set(values) == {"a", "b"}
+    assert screen.compare_value() == values["a"]
+    screen.focus_on("b")
+    assert screen.compare_value() == screen.compare_values()["b"]
+
+
+async def test_compare_marks_are_set_for_every_task_whose_end_date_moved(
+    user: User,
+) -> None:
+    screen, _ = await open_two_task_screen(user)
+    assert screen.chart is not None and screen.chart.compare_marks == {}
+    for tid in ("a", "b"):  # 終了日を後ろへずらす(完了予定の日付が変わる)
+        task = screen.trials[tid].task
+        assert task.planned_end is not None
+        task.planned_end = task.planned_end + timedelta(days=3)
+    screen.refresh()
+    assert set(screen.chart.compare_marks) == {"a", "b"}
+
+
+async def test_the_load_counts_every_trial_task(user: User) -> None:
+    screen, _ = await open_two_task_screen(user)
+    screen.trials["b"].task.assignees = [Assignee("鈴木")]
+    loaded = screen.load_project()
+    assert [a.name for a in loaded.task_map()["b"].assignees] == ["鈴木"]
+    assert [a.name for a in screen.project.task_map()["b"].assignees] == ["田中"]

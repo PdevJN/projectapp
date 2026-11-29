@@ -581,7 +581,8 @@ class AssignScreen:
     def load_project(self) -> Project:
         """負荷の計算に使う、試算のタスクを差し戻したプロジェクトの複製。元のプロジェクトは変えない。"""
         loaded = deepcopy(self.project)
-        apply_trial(loaded, self.trial)
+        for trial in self.trials.values():
+            apply_trial(loaded, trial)
         return loaded
 
     def load_period(self) -> Period | None:
@@ -922,31 +923,47 @@ class AssignScreen:
         label.props(f'title="{required_rate_hint(value)}"')
         label.set_visibility(True)
 
-    def compare_value(self, project: Project | None = None) -> TrialCompare:
-        """前(開いた時点のタスク)と後(今の試算)の比較の値。前も後と同じ作りの複製(`trial_project`)で数える。
+    def compare_values(self, project: Project | None = None) -> dict[str, TrialCompare]:
+        """全試算のタスクごとの、前(開いた時点)と後(今の試算)の比較。前も後と同じ作りの複製で数える。
         複製には、先行がまとめのときの子が入らないので、元のプロジェクトのまま数えると、何も変えていなくても差が出る。"""
         if (
             self.untouched_project is None
         ):  # 開いている間は変わらないので、最初の 1 回だけ作る
-            untouched = AssignTrial(self.trial.original, self.trial.original)
-            self.untouched_project = trials_project(self.project, [untouched])
-        return compare_trial(
-            self.trial.original,
-            self.untouched_project,
-            self.trial.task,
-            project or self.trials_project(),
-            self.holidays,
-            self.now(),
-        )
+            untouched = [
+                AssignTrial(t.original, t.original) for t in self.trials.values()
+            ]
+            self.untouched_project = trials_project(self.project, untouched)
+        after = project or self.trials_project()
+        now = self.now()
+        return {
+            tid: compare_trial(
+                trial.original,
+                self.untouched_project,
+                trial.task,
+                after,
+                self.holidays,
+                now,
+            )
+            for tid, trial in self.trials.items()
+        }
 
-    def set_compare_mark(self, value: TrialCompare) -> None:
-        """棒に重ねる、試算前の完了予定。日付が変わったときだけ(同じ日の中の時刻の違いは出さない)。"""
+    def compare_value(self, project: Project | None = None) -> TrialCompare:
+        """フォーカス中のタスクの比較(ヘッダー用)。"""
+        return self.compare_values(project)[self.focus_id]
+
+    def set_compare_marks(self, values: dict[str, TrialCompare]) -> None:
+        """棒に重ねる、試算前の完了予定。日付が変わったタスクだけ(同じ日の中の時刻の違いは出さない)。"""
         if self.chart is None:
             return
         marks: dict[str, datetime] = {}
-        before, after = value.before_end, value.after_end
-        if before is not None and after is not None and before.date() != after.date():
-            marks[self.trial.task.id] = before
+        for tid, value in values.items():
+            before, after = value.before_end, value.after_end
+            if (
+                before is not None
+                and after is not None
+                and before.date() != after.date()
+            ):
+                marks[tid] = before
         self.chart.compare_marks = marks
 
     def render_compare(
@@ -972,8 +989,8 @@ class AssignScreen:
                 cell_plan(self.project, trial.task, self.holidays) or self.plans[tid]
             )
         trial = self.trials_project()
-        compare = self.compare_value(trial)
-        self.set_compare_mark(compare)  # 描き直しの前に渡す
+        values = self.compare_values(trial)
+        self.set_compare_marks(values)  # 描き直しの前に渡す
         if self.chart is not None:
             self.chart.set_project(trial)
         if self.members_box is not None:
@@ -983,7 +1000,7 @@ class AssignScreen:
         self.render_load()
         self.render_shortage(trial)
         self.render_required_rate(trial)
-        self.render_compare(trial, compare)
+        self.render_compare(trial, values[self.focus_id])
         if self.title_label is not None:
             self.title_label.set_text(self.title_text())
 
