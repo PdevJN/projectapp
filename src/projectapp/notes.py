@@ -263,15 +263,19 @@ def copy_many(name: str, pairs: list[tuple[str, str]]) -> None:
         copy(name, src_id, dst_id)
 
 
-def copy_project(src_name: str, dst_name: str) -> None:
-    """名前をつけて保存のとき、メモのフォルダを新しい名前へコピーする(元は残す)。"""
+def copy_project(src_name: str, dst_name: str) -> bool:
+    """名前をつけて保存のとき、メモのフォルダを新しい名前へコピーする(元は残す)。
+
+    コピーに失敗したときだけ False を返す(コピーするものがないときは True)。
+    """
     src, dst = _folder(src_name), _folder(dst_name)
     if src is None or dst is None or src == dst or not src.is_dir():
-        return
+        return True
     try:
         shutil.copytree(src, dst, dirs_exist_ok=True)
     except OSError:
-        return
+        return False
+    return True
 
 
 def rename_project(src_name: str, dst_name: str) -> None:

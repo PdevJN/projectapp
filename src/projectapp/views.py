@@ -2889,14 +2889,25 @@ class MainView:
     def save_as_new(self, name: str, after: Callable[[], object] | None = None) -> bool:
         previous = self.project.name
         self.project.name = name
-        if self.write(overwrite=False, after=after):
+
+        def finish() -> None:
+            # `after` が画面を切り替える(仮の名前のメモを破棄する)前に、メモを移しておく
             if self.note_pane is not None:
                 self.note_pane.flush()
-            notes.copy_project(previous, name)
+            copied = notes.copy_project(previous, name)
             if self.staged_notes == previous and previous != name:
-                notes.remove_project(previous)  # 仮の名前のメモは、本来の名前へ移した
+                if copied:
+                    notes.remove_project(
+                        previous
+                    )  # 仮の名前のメモは、本来の名前へ移した
+                else:
+                    ui.notify("メモを新しい名前へ移せませんでした", type="warning")
             self.staged_notes = None  # 保存したので、もう破棄の対象ではない
             self.reset_history()  # 別のファイルになる。名前の変更を、次の編集の 1 ステップにしない
+            if after is not None:
+                after()
+
+        if self.write(overwrite=False, after=finish):
             return True
         self.project.name = previous
         return False
@@ -4703,7 +4714,7 @@ class MainView:
             )
 
     def rename_project(self, new: str) -> bool:
-        """保存済みならファイル・メモ・参照元を新しい名前へ移し、保存前なら名前だけ変える。未保存の編集は未保存のまま残す。"""
+        """保存済みならファイル・メモ・参照元を新しい名前へ移し、保存前なら名前を変え、仮のメモがあれば移す。未保存の編集は未保存のまま残す。"""
         old = self.project.name
         was_dirty = self.is_dirty()
         if self.path is not None:
@@ -4747,6 +4758,8 @@ class MainView:
             except OSError:
                 pass
             return False
+        if self.note_pane is not None:
+            self.note_pane.flush()
         try:
             notes.rename_project(old, new)  # 保存前でも、書いたメモは名前に付いてくる
         except FileExistsError:
