@@ -1,15 +1,18 @@
 """着工遅れ・停止の判定(要望 161)。NiceGUI に依存しない。
 
-日付で比べ、時刻は見ない。日数はプロジェクト全体の稼働日(土日・祝日・休みのイベント)で数える。
-個人の休み・稼働日の上書きは見ない(要望 162)。結果は保存せず、表示のたびに算出する。
+日付で比べ、時刻は見ない。日数は稼働日で数える。担当者がいるタスクは、その日の担当(週ごと・日ごとを含む)の
+誰か 1 人でも稼働する日を稼働日とし(個人の稼働日の上書き・休みを反映)、いなければ全体の稼働日
+(土日・祝日・休みのイベント)で数える(要望 162)。結果は保存せず、表示のたびに算出する。
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from projectapp.models import Project, Status, Task, TaskKind
-from projectapp.timeline import Schedule, effective_start, is_workday
+from projectapp.timeline import Schedule, crew_on, effective_start, is_workday
+from projectapp.workdays import work_day_map
 
 
 class DelayKind(StrEnum):
@@ -27,10 +30,26 @@ class StartDelay:
     ongoing: bool = False  # until が今(まだ続いている)か
 
 
+def workday_rule(
+    task: Task, project: Project, holidays: dict[date, str], start: date
+) -> Callable[[date], bool]:
+    """日付が、このタスクの稼働日か。その日の担当の誰かが稼働すれば稼働日。担当者がいない・メンバー表にいない名前は全体の稼働日。
+    `start`は実効の開始の日(週ごとの担当の週の起点)。"""
+    overrides = {m.name: work_day_map(m.work_days) for m in project.members}
+
+    def is_open(day: date) -> bool:
+        crew = crew_on(task, start, day)
+        if not crew:
+            return is_workday(day, holidays)
+        return any(is_workday(day, holidays, overrides.get(a.name)) for a in crew)
+
+    return is_open
+
+
 def missed_workdays(
     first: date,
     last: date,
-    holidays: dict[date, str],
+    is_open: Callable[[date], bool],
     *,
     include_first: bool,
     include_last: bool,
@@ -44,7 +63,7 @@ def missed_workdays(
         edge = (current == first and not include_first) or (
             current == last and not include_last
         )
-        if not edge and is_workday(current, holidays):
+        if not edge and is_open(current):
             total += 1
         current += timedelta(days=1)
     return total
@@ -65,6 +84,7 @@ def start_delays(
     if planned is None:
         return []
     grace = project.start_delay_grace
+    is_open = workday_rule(task, project, holidays, planned.date())
     found: list[StartDelay] = []
     actuals = task.actuals
     if actuals:
@@ -74,7 +94,7 @@ def start_delays(
         days = missed_workdays(
             planned.date(),
             began.date(),
-            holidays,
+            is_open,
             include_first=True,
             include_last=False,
         )
@@ -84,7 +104,7 @@ def start_delays(
         days = missed_workdays(
             planned.date(),
             now.date(),
-            holidays,
+            is_open,
             include_first=True,
             include_last=False,
         )
@@ -96,7 +116,7 @@ def start_delays(
         days = missed_workdays(
             before.end.date(),
             after.start.date(),
-            holidays,
+            is_open,
             include_first=False,
             include_last=False,
         )
@@ -108,7 +128,7 @@ def start_delays(
             days = missed_workdays(
                 ended.date(),
                 now.date(),
-                holidays,
+                is_open,
                 include_first=False,
                 include_last=False,
             )

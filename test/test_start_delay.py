@@ -1,11 +1,15 @@
 """着工遅れ・停止の判定(要望 161)。2026-10-05 は月曜。"""
 
-from datetime import date, datetime, timedelta
+from collections.abc import Callable
+from datetime import date, datetime, time, timedelta
 
 import pytest
 
 from projectapp.models import (
     Actual,
+    Assignee,
+    Member,
+    WorkDay,
     Project,
     Section,
     Status,
@@ -19,7 +23,7 @@ from projectapp.start_delay import (
     missed_workdays,
     start_delays,
 )
-from projectapp.timeline import Schedule
+from projectapp.timeline import Schedule, is_workday
 
 NO_HOLIDAYS: dict[date, str] = {}
 
@@ -58,27 +62,28 @@ def day(n: int, hour: int = 9) -> datetime:
     return datetime(2026, 10, 5, hour) + timedelta(days=n)
 
 
+def open_rule(holidays: dict[date, str]) -> Callable[[date], bool]:
+    return lambda d: is_workday(d, holidays)
+
+
 # --- missed_workdays ---
 
 
 def test_missed_workdays_counts_only_workdays_in_the_range() -> None:
     fri, mon = date(2026, 10, 2), date(2026, 10, 5)
     count = missed_workdays
-    assert count(fri, mon, NO_HOLIDAYS, include_first=True, include_last=False) == 1
-    assert count(fri, mon, NO_HOLIDAYS, include_first=False, include_last=False) == 0
-    assert count(fri, mon, NO_HOLIDAYS, include_first=True, include_last=True) == 2
+    rule = open_rule(NO_HOLIDAYS)
+    assert count(fri, mon, rule, include_first=True, include_last=False) == 1
+    assert count(fri, mon, rule, include_first=False, include_last=False) == 0
+    assert count(fri, mon, rule, include_first=True, include_last=True) == 2
 
 
 def test_missed_workdays_skips_holidays_and_is_zero_for_a_reversed_range() -> None:
     holidays = {date(2026, 10, 6): "休"}
     mon, wed = date(2026, 10, 5), date(2026, 10, 7)
-    assert (
-        missed_workdays(mon, wed, holidays, include_first=True, include_last=False) == 1
-    )
-    assert (
-        missed_workdays(wed, mon, NO_HOLIDAYS, include_first=True, include_last=True)
-        == 0
-    )
+    rule = open_rule(holidays)
+    assert missed_workdays(mon, wed, rule, include_first=True, include_last=False) == 1
+    assert missed_workdays(wed, mon, rule, include_first=True, include_last=True) == 0
 
 
 # --- 着工 ---
@@ -247,3 +252,86 @@ def test_reversed_intervals_use_the_earliest_start_for_the_start_delay() -> None
     assert [
         d.kind for d in delays(reversed_, day(6)) if d.kind is DelayKind.START
     ] == []
+
+
+# --- 個人の稼働日の上書き(要望 162) ---
+
+
+def delays_with(
+    members: list[Member], task: Task, now: datetime
+) -> list[tuple[DelayKind, int]]:
+    project = Project(
+        "p", members=members, start_delay_grace=0, sections=[Section("s", [task])]
+    )
+    result = start_delays(
+        task, project, NO_HOLIDAYS, Schedule(project, NO_HOLIDAYS), now
+    )
+    return [(d.kind, d.days) for d in result]
+
+
+def crewed(start: datetime, names: list[str], *actuals: Actual) -> Task:
+    t = task(start, *actuals)
+    t.assignees = [Assignee(n) for n in names]
+    return t
+
+
+def off(*days: date) -> list[WorkDay]:
+    return [WorkDay(d) for d in days]
+
+
+def test_a_members_day_off_is_not_counted() -> None:
+    member = Member("田中", work_days=off(date(2026, 10, 6)))
+    t = crewed(day(0), ["田中"], Actual(day(2), day(2, 12)))
+    assert delays_with([member], t, day(4)) == [(DelayKind.START, 1)]
+
+
+def test_a_member_working_on_saturday_counts_it() -> None:
+    sat = date(2026, 10, 10)
+    member = Member("田中", work_days=[WorkDay(sat, time(9), time(17))])
+    t = crewed(datetime(2026, 10, 9, 9), ["田中"], Actual(day(7), day(7, 12)))
+    assert delays_with([member], t, day(9)) == [(DelayKind.START, 2)]
+    assert delays_with([], t, day(9)) == [(DelayKind.START, 1)]
+
+
+def test_a_day_counts_when_any_assignee_works() -> None:
+    tanaka = Member("田中", work_days=off(date(2026, 10, 6)))
+    suzuki = Member("鈴木")
+    t = crewed(day(0), ["田中", "鈴木"], Actual(day(2), day(2, 12)))
+    assert delays_with([tanaka, suzuki], t, day(4)) == [(DelayKind.START, 2)]
+
+
+def test_a_day_when_every_assignee_is_off_is_not_counted() -> None:
+    tanaka = Member("田中", work_days=off(date(2026, 10, 6)))
+    suzuki = Member("鈴木", work_days=off(date(2026, 10, 6)))
+    t = crewed(day(0), ["田中", "鈴木"], Actual(day(2), day(2, 12)))
+    assert delays_with([tanaka, suzuki], t, day(4)) == [(DelayKind.START, 1)]
+
+
+def test_a_task_without_assignees_uses_the_project_workdays() -> None:
+    member = Member("田中", work_days=off(date(2026, 10, 6)))
+    t = task(day(0), Actual(day(2), day(2, 12)))
+    assert delays_with([member], t, day(4)) == [(DelayKind.START, 2)]
+
+
+def test_an_assignee_missing_from_the_member_list_uses_the_project_workdays() -> None:
+    t = crewed(day(0), ["不明"], Actual(day(2), day(2, 12)))
+    assert delays_with([], t, day(4)) == [(DelayKind.START, 2)]
+
+
+def test_the_crew_of_each_week_decides_the_workdays() -> None:
+    tanaka = Member("田中", work_days=off(date(2026, 10, 6)))
+    suzuki = Member("鈴木")
+    t = crewed(day(0), ["田中", "鈴木"], Actual(day(2), day(2, 12)))
+    t.weekly_crew = [[Assignee("田中")], [Assignee("鈴木")]]
+    # 第 1 週の担当は田中だけ: 10/6 は休みで数えない
+    assert delays_with([tanaka, suzuki], t, day(4)) == [(DelayKind.START, 1)]
+
+
+def test_a_stop_and_an_unstarted_task_also_use_personal_workdays() -> None:
+    member = Member("田中", work_days=off(date(2026, 10, 7)))
+    stopped = crewed(
+        day(0), ["田中"], Actual(day(0), day(0, 12)), Actual(day(3), day(3, 12))
+    )
+    assert delays_with([member], stopped, day(4)) == [(DelayKind.STOP, 1)]
+    waiting = crewed(day(0), ["田中"])
+    assert delays_with([member], waiting, day(3)) == [(DelayKind.UNSTARTED, 2)]
