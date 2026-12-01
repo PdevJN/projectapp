@@ -13,6 +13,7 @@ from nicegui.elements.mixins.value_element import ValueElement
 from nicegui.events import ValueChangeEventArguments
 
 from projectapp import clock
+from projectapp.assign_trial import is_assignable
 from projectapp.browser import open_url as default_open_url
 from projectapp.categories import UNDECIDED, category_full_label, category_label
 from projectapp.dateinput import (
@@ -1303,6 +1304,7 @@ def open_detailed_task_dialog(
     daily_hours: float,
     work_start: time,
     on_create: Callable[[Task], object],
+    on_create_assign: Callable[[Task], object] | None = None,
 ) -> None:
     """名前の入力行の Shift + Enter で開く、名前・工数・開始日・締切日だけの小さなダイアログ。空の欄は、名前だけのタスクと同じ既定値のまま。
     開始日は始業時刻、締切日は終業時刻を補う。Enter でも作成する。"""
@@ -1333,6 +1335,13 @@ def open_detailed_task_dialog(
         ui.label("完了予定・担当などは、あとで`編集`で入れます").classes(
             "text-caption text-grey"
         )
+        assign_after = (
+            ui.checkbox("作成後にアサイン画面を開く")
+            .props("dense")
+            .mark("detail-assign-after")
+            if on_create_assign is not None
+            else None
+        )
         error = ui.label("").classes("text-negative").mark("detail-error")
 
         def create() -> None:
@@ -1351,7 +1360,10 @@ def open_detailed_task_dialog(
                 error.set_text(str(exc))
                 return
             dialog.close()
-            on_create(task)
+            if assign_after is not None and assign_after.value and on_create_assign:
+                on_create_assign(task)
+            else:
+                on_create(task)
 
         for field in (title, effort, start, deadline):
             field.on(
@@ -1539,7 +1551,10 @@ def open_task_dialog(
     now: Callable[[], datetime] = clock.now,
     reference_choices: list[str] | None = None,
     teams: list[Team] | None = None,
+    on_save_assign: Callable[[Task], object] | None = None,
 ) -> ui.dialog:
+    """タスクの追加・編集ダイアログ。`on_save_assign`(追加のときだけ)があると、`保存後にアサイン画面を開く`のチェックを出し、
+    オンで保存したときは`on_save`の代わりに呼ぶ(要望 157。アサインできないタスクは`on_save`)。"""
     initial = task or Task("")
     is_summary = (
         initial.kind is TaskKind.SUMMARY
@@ -1780,6 +1795,13 @@ def open_task_dialog(
                 )
                 .classes("text-caption text-grey")
                 .mark("task-weekly-note")
+            )
+            assign_after = (
+                ui.checkbox("保存後にアサイン画面を開く")
+                .props("dense")
+                .mark("task-assign-after")
+                if task is None and on_save_assign is not None
+                else None
             )
 
         def limit_notes(names: list[str]) -> str:
@@ -2286,7 +2308,15 @@ def open_task_dialog(
                 else None
             )
             if new_end is None:
-                on_save(result)
+                if (
+                    assign_after is not None
+                    and assign_after.value
+                    and on_save_assign is not None
+                    and is_assignable(result)
+                ):
+                    on_save_assign(result)
+                else:
+                    on_save(result)
                 dialog.close()
                 return
             pending["task"], pending["end"] = result, new_end
