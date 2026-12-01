@@ -1,7 +1,7 @@
 """イベントカレンダーの規則(検証・段の割り当て・列との重なり・セルの色)。NiceGUI に依存しない。"""
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 
@@ -11,9 +11,12 @@ from projectapp.models import (
     MIN_YEAR,
     Event,
     Project,
+    Section,
+    SectionPath,
     has_control_char,
+    walk_sections,
 )
-from projectapp.timeline import Column
+from projectapp.timeline import Column, Schedule, effective_end, effective_start
 
 # CSS の名前付き色(CSS Color Module Level 4)。キーは小文字、値は #rrggbb。transparent は含めない
 CSS_COLORS: dict[str, str] = {
@@ -321,3 +324,71 @@ class EffectiveHolidays:
                 key,
             )
         return self._value
+
+
+@dataclass(frozen=True)
+class SectionSpan:
+    """取り込みの一覧の 1 行。期間は、中のタスク(サブセクションを含む)の実効の日程から。出せなければ None。"""
+
+    path: SectionPath
+    name: str
+    depth: int
+    start: date | None
+    end: date | None
+
+
+def section_period(
+    section: Section,
+    project: Project,
+    holidays: Mapping[date, str],
+    schedule: Schedule,
+) -> tuple[date, date] | None:
+    """中のタスクの、最小の実効開始日から最大の実効完了日。日付が出ないタスクは数えない。"""
+    starts: list[date] = []
+    ends: list[date] = []
+    for task in section.all_tasks():
+        start = effective_start(task, project, dict(holidays), schedule)
+        end = effective_end(task, project, dict(holidays), schedule)
+        if start is not None and end is not None:
+            starts.append(start.date())
+            ends.append(end.date())
+    return (min(starts), max(ends)) if starts else None
+
+
+def section_spans(project: Project, holidays: Mapping[date, str]) -> list[SectionSpan]:
+    """全セクションを、画面の並び(深さ優先)で、期間つきで返す。"""
+    schedule = Schedule(project, dict(holidays))
+    spans = []
+    for path, section in walk_sections(project.sections):
+        period = section_period(section, project, holidays, schedule)
+        start, end = period if period else (None, None)
+        spans.append(SectionSpan(path, section.name, len(path) - 1, start, end))
+    return spans
+
+
+def import_sections(
+    project: Project, holidays: Mapping[date, str], paths: Sequence[SectionPath]
+) -> tuple[list[Event], int]:
+    """選んだセクションを、灰色のイベントとして足した一覧(並べ替え済み)と、足さなかった件数を返す。
+
+    文字列はセクション名(上限で切る)。期間が出ないもの、同じ文字列・同じ期間のイベントがあるものは足さない。
+    project は書き換えない。
+    """
+    wanted = {tuple(p) for p in paths}
+    result = list(project.events)
+    seen = {(e.text, e.start, e.end) for e in result}
+    skipped = 0
+    for span in section_spans(project, holidays):
+        if span.path not in wanted:
+            continue
+        text = span.name.strip()[:MAX_EVENT_TEXT_LENGTH]
+        if span.start is None or span.end is None or not text:
+            skipped += 1
+        elif (text, span.start, span.end) in seen:
+            skipped += 1
+        else:
+            seen.add((text, span.start, span.end))
+            result.append(Event(span.start, span.end, text, "gray"))
+    merged = sort_events(result)
+    validate_events(merged)
+    return merged, skipped

@@ -18,8 +18,11 @@ from projectapp.events import (
     EffectiveHolidays,
     color_name_events,
     effective_holidays,
+    import_sections,
+    section_spans,
     with_color_codes,
 )
+from projectapp.events_import_dialog import open_events_import_dialog
 from projectapp.extract import (
     check as check_extraction,
     extract,
@@ -658,6 +661,7 @@ class MainView:
                 copy_section=self.copy_section,
                 rename_section=self.rename_section,
                 overview_section=self.open_overview_section,
+                events_section=self.open_events_import,
                 overview_summary=self.open_overview_summary,
                 delete_section=self.confirm_delete_section,
                 move_section=self.move_section,
@@ -3578,6 +3582,28 @@ class MainView:
             self.project, self.holidays, clock.now(), section_path=path
         )
         self.show_overview(root)
+
+    def open_events_import(self, path: SectionPath) -> None:
+        open_events_import_dialog(
+            section_spans(self.project, self.holidays), path, self.apply_events_import
+        )
+
+    def apply_events_import(self, paths: list[SectionPath]) -> None:
+        """選んだセクションをイベントに足す(元に戻すの 1 ステップ)。足すものがなければ何も変えない。"""
+        merged, skipped = import_sections(self.project, self.holidays, paths)
+        added = len(merged) - len(self.project.events)
+        if added:
+            self.apply_events(merged)
+        tail = (
+            f"({skipped}件は、期間がない・同じイベントがあるため省きました)"
+            if skipped
+            else ""
+        )
+        ui.notify(
+            f"イベントを{added}件足しました{tail}"
+            if added
+            else f"足すイベントはありませんでした{tail}"
+        )
 
     def open_overview_project(self) -> None:
         root = build_overview(
