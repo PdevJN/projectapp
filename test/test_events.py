@@ -455,8 +455,20 @@ def test_import_sections_cuts_long_names_at_the_limit() -> None:
     assert merged[0].text == "あ" * MAX_EVENT_TEXT_LENGTH
 
 
-def test_import_sections_can_close_the_period() -> None:
+def test_import_closes_only_the_rows_marked_as_closed() -> None:
     from projectapp.events import import_sections
 
-    merged, _ = import_sections(section_project(), {}, [((2,), None)], closed=True)
-    assert [e.closed for e in merged] == [True]
+    project = section_project()
+    task_id = project.sections[0].tasks[0].id
+    picks = [((0,), task_id), ((2,), None)]
+    merged, _ = import_sections(project, {}, picks, closed_keys={((2,), None)})
+    assert [(e.text, e.closed) for e in merged] == [("a", False), ("節目", True)]
+
+
+def test_import_ignores_a_closed_mark_on_a_row_that_is_not_picked() -> None:
+    from projectapp.events import import_sections
+
+    merged, _ = import_sections(
+        section_project(), {}, [((2,), None)], closed_keys={((0,), None)}
+    )
+    assert [e.closed for e in merged] == [False]

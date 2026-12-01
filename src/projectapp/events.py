@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass, replace
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, timedelta
 
 from projectapp.models import (
@@ -389,11 +389,11 @@ def import_sections(
     project: Project,
     holidays: Mapping[date, str],
     picks: Sequence[tuple[SectionPath, str | None]],
-    closed: bool = False,
+    closed_keys: Collection[tuple[SectionPath, str | None]] = (),
 ) -> tuple[list[Event], int]:
     """選んだ行(セクションは (パス, None)、タスクは (パス, タスクの id))を、灰色のイベントとして足した一覧(並べ替え済み)と、足さなかった件数を返す。
 
-    文字列はセクション名・タスク名(上限で切る)。`closed`は足すイベントの「稼働日を休みにする」。
+    文字列はセクション名・タスク名(上限で切る)。`closed_keys`に入れた行は、足すイベントを「稼働日を休みにする」にする。
     期間が出ないもの、同じ文字列・同じ期間のイベントがあるものは足さない。project は書き換えない。
     """
     wanted = {(tuple(path), task_id) for path, task_id in picks}
@@ -410,7 +410,11 @@ def import_sections(
             skipped += 1
         else:
             seen.add((text, span.start, span.end))
-            result.append(Event(span.start, span.end, text, "gray", closed=closed))
+            result.append(
+                Event(
+                    span.start, span.end, text, "gray", closed=span.key in closed_keys
+                )
+            )
     merged = sort_events(result)
     validate_events(merged)
     return merged, skipped

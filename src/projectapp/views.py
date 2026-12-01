@@ -1,7 +1,7 @@
 """メイン画面。"""
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
@@ -3591,7 +3591,7 @@ class MainView:
     def apply_events_import(
         self,
         paths: list[tuple[SectionPath, str | None]],
-        closed: bool = False,
+        closed: Collection[tuple[SectionPath, str | None]] = (),
     ) -> None:
         """選んだセクション・タスクをイベントに足す(元に戻すの 1 ステップ)。足すものがなければ何も変えない。"""
         merged, skipped = import_sections(self.project, self.holidays, paths, closed)

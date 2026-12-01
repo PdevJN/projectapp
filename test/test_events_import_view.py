@@ -63,21 +63,26 @@ async def test_dialog_checks_the_clicked_section_and_disables_the_ones_without_p
     assert first.value is True
     assert second.value is False and not second.enabled
     user.find(marker="events-import-submit").click()
-    assert got == [([((0,), None)], False)]
+    assert got == [([((0,), None)], set())]
 
 
-async def test_dialog_passes_the_closed_checkbox(user: User) -> None:
+async def test_dialog_passes_the_closed_mark_per_row(user: User) -> None:
     got: list = []
-    spans = [SectionSpan((0,), "設計", 0, date(2026, 10, 6), date(2026, 10, 8))]
+    spans = [
+        SectionSpan((0,), "設計", 0, date(2026, 10, 6), date(2026, 10, 8)),
+        SectionSpan((0,), "a", 1, date(2026, 10, 6), date(2026, 10, 8), "t1"),
+    ]
 
     @ui.page("/")
     def index() -> None:
         open_events_import_dialog(spans, (0,), lambda paths, closed: got.append(closed))
 
     await user.open("/")
-    user.find(marker="events-import-closed").elements.pop().set_value(True)
+    assert not user.find(marker="events-import-closed-1").elements.pop().enabled
+    user.find(marker="events-import-1").elements.pop().set_value(True)
+    user.find(marker="events-import-closed-1").elements.pop().set_value(True)
     user.find(marker="events-import-submit").click()
-    assert got == [True]
+    assert got == [{((0,), "t1")}]
 
 
 async def test_submit_is_disabled_when_nothing_is_checked(user: User) -> None:
@@ -111,7 +116,7 @@ async def test_view_adds_events_and_undo_removes_them(
 
     await user.open("/")
     view = views[0]
-    view.apply_events_import([((0,), None), ((1,), None)], True)
+    view.apply_events_import([((0,), None), ((1,), None)], {((0,), None)})
     assert [(e.text, e.color, e.closed) for e in view.project.events] == [
         ("設計", "gray", True)
     ]
