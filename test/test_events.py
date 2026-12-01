@@ -423,3 +423,10 @@ def test_import_sections_cuts_long_names_at_the_limit() -> None:
     project.sections[2].name = "あ" * 40
     merged, _ = import_sections(project, {}, [(2,)])
     assert merged[0].text == "あ" * MAX_EVENT_TEXT_LENGTH
+
+
+def test_import_sections_can_close_the_period() -> None:
+    from projectapp.events import import_sections
+
+    merged, _ = import_sections(section_project(), {}, [(2,)], closed=True)
+    assert [e.closed for e in merged] == [True]

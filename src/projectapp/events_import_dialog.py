@@ -20,7 +20,7 @@ def span_label(span: SectionSpan) -> str:
 def open_events_import_dialog(
     spans: Sequence[SectionSpan],
     initial: SectionPath,
-    on_submit: Callable[[list[SectionPath]], object],
+    on_submit: Callable[[list[SectionPath], bool], object],
 ) -> None:
     """全セクションのチェック一覧。`initial`を最初からチェックし、期間が出ないセクションは選べない。"""
     checked = {s.path for s in spans if s.path == initial and s.start is not None}
@@ -46,9 +46,13 @@ def open_events_import_dialog(
                     f"margin-left: {span.depth * INDENT_REM}rem"
                 ).mark(f"events-import-{index}")
 
+        closed = ui.checkbox("稼働日を休みにする(全員の休みとして扱う)").mark(
+            "events-import-closed"
+        )
+
         def accept() -> None:
             dialog.close()
-            on_submit([s.path for s in spans if s.path in checked])
+            on_submit([s.path for s in spans if s.path in checked], bool(closed.value))
 
         with ui.row():
             ui.button("キャンセル", on_click=dialog.close).props("flat")

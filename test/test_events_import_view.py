@@ -44,7 +44,7 @@ async def test_section_menu_offers_the_events_import(user: User) -> None:
 async def test_dialog_checks_the_clicked_section_and_disables_the_ones_without_period(
     user: User,
 ) -> None:
-    got: list[list] = []
+    got: list = []
     spans = [
         SectionSpan((0,), "設計", 0, date(2026, 10, 6), date(2026, 10, 8)),
         SectionSpan((1,), "空", 0, None, None),
@@ -52,7 +52,9 @@ async def test_dialog_checks_the_clicked_section_and_disables_the_ones_without_p
 
     @ui.page("/")
     def index() -> None:
-        open_events_import_dialog(spans, (0,), got.append)
+        open_events_import_dialog(
+            spans, (0,), lambda paths, closed: got.append((paths, closed))
+        )
 
     await user.open("/")
     first = user.find(marker="events-import-0").elements.pop()
@@ -60,7 +62,21 @@ async def test_dialog_checks_the_clicked_section_and_disables_the_ones_without_p
     assert first.value is True
     assert second.value is False and not second.enabled
     user.find(marker="events-import-submit").click()
-    assert got == [[(0,)]]
+    assert got == [([(0,)], False)]
+
+
+async def test_dialog_passes_the_closed_checkbox(user: User) -> None:
+    got: list = []
+    spans = [SectionSpan((0,), "設計", 0, date(2026, 10, 6), date(2026, 10, 8))]
+
+    @ui.page("/")
+    def index() -> None:
+        open_events_import_dialog(spans, (0,), lambda paths, closed: got.append(closed))
+
+    await user.open("/")
+    user.find(marker="events-import-closed").elements.pop().set_value(True)
+    user.find(marker="events-import-submit").click()
+    assert got == [True]
 
 
 async def test_submit_is_disabled_when_nothing_is_checked(user: User) -> None:
@@ -68,7 +84,7 @@ async def test_submit_is_disabled_when_nothing_is_checked(user: User) -> None:
 
     @ui.page("/")
     def index() -> None:
-        open_events_import_dialog(spans, (0,), lambda paths: None)
+        open_events_import_dialog(spans, (0,), lambda paths, closed: None)
 
     await user.open("/")
     user.find(marker="events-import-0").elements.pop().set_value(False)
@@ -94,8 +110,10 @@ async def test_view_adds_events_and_undo_removes_them(
 
     await user.open("/")
     view = views[0]
-    view.apply_events_import([(0,), (1,)])
-    assert [(e.text, e.color) for e in view.project.events] == [("設計", "gray")]
+    view.apply_events_import([(0,), (1,)], True)
+    assert [(e.text, e.color, e.closed) for e in view.project.events] == [
+        ("設計", "gray", True)
+    ]
     assert view.is_dirty()
     view.undo()
     assert view.project.events == []

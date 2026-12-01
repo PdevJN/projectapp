@@ -3588,9 +3588,11 @@ class MainView:
             section_spans(self.project, self.holidays), path, self.apply_events_import
         )
 
-    def apply_events_import(self, paths: list[SectionPath]) -> None:
+    def apply_events_import(
+        self, paths: list[SectionPath], closed: bool = False
+    ) -> None:
         """選んだセクションをイベントに足す(元に戻すの 1 ステップ)。足すものがなければ何も変えない。"""
-        merged, skipped = import_sections(self.project, self.holidays, paths)
+        merged, skipped = import_sections(self.project, self.holidays, paths, closed)
         added = len(merged) - len(self.project.events)
         if added:
             self.apply_events(merged)

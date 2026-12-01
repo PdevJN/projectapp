@@ -367,11 +367,14 @@ def section_spans(project: Project, holidays: Mapping[date, str]) -> list[Sectio
 
 
 def import_sections(
-    project: Project, holidays: Mapping[date, str], paths: Sequence[SectionPath]
+    project: Project,
+    holidays: Mapping[date, str],
+    paths: Sequence[SectionPath],
+    closed: bool = False,
 ) -> tuple[list[Event], int]:
     """選んだセクションを、灰色のイベントとして足した一覧(並べ替え済み)と、足さなかった件数を返す。
 
-    文字列はセクション名(上限で切る)。期間が出ないもの、同じ文字列・同じ期間のイベントがあるものは足さない。
+    文字列はセクション名(上限で切る)。`closed`は足すイベントの「稼働日を休みにする」。期間が出ないもの、同じ文字列・同じ期間のイベントがあるものは足さない。
     project は書き換えない。
     """
     wanted = {tuple(p) for p in paths}
@@ -388,7 +391,7 @@ def import_sections(
             skipped += 1
         else:
             seen.add((text, span.start, span.end))
-            result.append(Event(span.start, span.end, text, "gray"))
+            result.append(Event(span.start, span.end, text, "gray", closed=closed))
     merged = sort_events(result)
     validate_events(merged)
     return merged, skipped
