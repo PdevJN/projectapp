@@ -47,6 +47,7 @@ async def test_dialog_checks_the_clicked_section_and_disables_the_ones_without_p
     got: list = []
     spans = [
         SectionSpan((0,), "設計", 0, date(2026, 10, 6), date(2026, 10, 8)),
+        SectionSpan((0,), "a", 1, date(2026, 10, 6), date(2026, 10, 8), "t1"),
         SectionSpan((1,), "空", 0, None, None),
     ]
 
@@ -58,11 +59,11 @@ async def test_dialog_checks_the_clicked_section_and_disables_the_ones_without_p
 
     await user.open("/")
     first = user.find(marker="events-import-0").elements.pop()
-    second = user.find(marker="events-import-1").elements.pop()
+    second = user.find(marker="events-import-2").elements.pop()
     assert first.value is True
     assert second.value is False and not second.enabled
     user.find(marker="events-import-submit").click()
-    assert got == [([(0,)], False)]
+    assert got == [([((0,), None)], False)]
 
 
 async def test_dialog_passes_the_closed_checkbox(user: User) -> None:
@@ -110,10 +111,28 @@ async def test_view_adds_events_and_undo_removes_them(
 
     await user.open("/")
     view = views[0]
-    view.apply_events_import([(0,), (1,)], True)
+    view.apply_events_import([((0,), None), ((1,), None)], True)
     assert [(e.text, e.color, e.closed) for e in view.project.events] == [
         ("設計", "gray", True)
     ]
     assert view.is_dirty()
     view.undo()
     assert view.project.events == []
+
+
+async def test_dialog_can_pick_a_single_task(user: User) -> None:
+    got: list = []
+    spans = [
+        SectionSpan((0,), "設計", 0, date(2026, 10, 6), date(2026, 10, 8)),
+        SectionSpan((0,), "a", 1, date(2026, 10, 6), date(2026, 10, 8), "t1"),
+    ]
+
+    @ui.page("/")
+    def index() -> None:
+        open_events_import_dialog(spans, (0,), lambda picks, closed: got.append(picks))
+
+    await user.open("/")
+    user.find(marker="events-import-0").elements.pop().set_value(False)
+    user.find(marker="events-import-1").elements.pop().set_value(True)
+    user.find(marker="events-import-submit").click()
+    assert got == [[((0,), "t1")]]

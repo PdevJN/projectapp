@@ -3589,9 +3589,11 @@ class MainView:
         )
 
     def apply_events_import(
-        self, paths: list[SectionPath], closed: bool = False
+        self,
+        paths: list[tuple[SectionPath, str | None]],
+        closed: bool = False,
     ) -> None:
-        """選んだセクションをイベントに足す(元に戻すの 1 ステップ)。足すものがなければ何も変えない。"""
+        """選んだセクション・タスクをイベントに足す(元に戻すの 1 ステップ)。足すものがなければ何も変えない。"""
         merged, skipped = import_sections(self.project, self.holidays, paths, closed)
         added = len(merged) - len(self.project.events)
         if added:
