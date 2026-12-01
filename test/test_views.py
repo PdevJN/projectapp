@@ -10210,3 +10210,41 @@ async def test_open_assign_member_without_tasks_does_not_open_the_screen(
     view = await open_dashboard_view(user, tmp_path)
     view.open_assign_member("いない人")
     assert view.assign_screen is None
+
+
+# --- 保存後にアサイン画面を開く(要望 157) ---
+
+
+async def test_save_task_calls_after_once_the_task_is_saved(
+    user: User, tmp_path: Path
+) -> None:
+    save_cache({}, tmp_path)
+    views: list[MainView] = []
+    make_view(tmp_path, views)
+    await user.open("/")
+    view = views[0]
+    seen: list[list[str]] = []
+    view.save_task(
+        (),
+        None,
+        Task("a"),
+        after=lambda: seen.append([t.name for t in view.project.tasks]),
+    )
+    assert seen == [["a"]]
+
+
+async def test_checking_assign_after_in_the_add_dialog_opens_the_assign_screen(
+    user: User, tmp_path: Path
+) -> None:
+    save_cache({}, tmp_path)
+    views: list[MainView] = []
+    make_view(tmp_path, views)
+    await user.open("/")
+    user.find(marker="add-task-top").click()
+    user.find(marker="task-name").type("設計")
+    with user.client:
+        user.find(marker="task-assign-after").elements.pop().set_value(True)
+    user.find(marker="task-save").click()
+    view = views[0]
+    assert [t.name for t in view.project.tasks] == ["設計"]
+    assert view.assign_screen is not None

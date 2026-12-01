@@ -3081,6 +3081,9 @@ class MainView:
         open_task_dialog(
             None,
             lambda task: self.save_task(path, None, task),
+            on_save_assign=lambda task: self.save_task(
+                path, None, task, after=lambda: self.open_assign_screen([task.id])
+            ),
             work_start=self.project.work_start,
             daily_hours=self.project.daily_hours,
             holidays=self.holidays,
@@ -3095,6 +3098,9 @@ class MainView:
         open_task_dialog(
             None,
             lambda task: self.save_task((), None, task),
+            on_save_assign=lambda task: self.save_task(
+                (), None, task, after=lambda: self.open_assign_screen([task.id])
+            ),
             work_start=self.project.work_start,
             daily_hours=self.project.daily_hours,
             holidays=self.holidays,
@@ -3489,7 +3495,7 @@ class MainView:
     ) -> None:
         """Shift + Enter。名前・工数・開始日・締切日の小さなダイアログを開き、作成を押したら、通常タスクを index 番目(parent_id があればそのまとめの子として)に作る(元に戻す 1 ステップ)。"""
 
-        def create(details: Task) -> None:
+        def create(details: Task, assign: bool = False) -> None:
             try:
                 if parent_id is None:
                     task = arrange.insert_named_task(
@@ -3505,6 +3511,8 @@ class MainView:
             task.effort_hours = details.effort_hours
             task.planned_start, task.deadline = details.planned_start, details.deadline
             self.after_edit()
+            if assign:
+                self.open_assign_screen([task.id])
 
         open_detailed_task_dialog(
             name,
@@ -3512,6 +3520,7 @@ class MainView:
             self.project.daily_hours,
             self.project.work_start,
             create,
+            lambda details: create(details, True),
         )
 
     def add_named_child(
@@ -3897,21 +3906,34 @@ class MainView:
         else:
             then()
 
-    def save_task(self, path: SectionPath, task_index: int | None, task: Task) -> None:
-        """タスクを保存する。スナップショットが古い参照先があるときは、先に確認する(キャンセルなら保存しない)。"""
+    def save_task(
+        self,
+        path: SectionPath,
+        task_index: int | None,
+        task: Task,
+        after: Callable[[], object] | None = None,
+    ) -> None:
+        """タスクを保存する。スナップショットが古い参照先があるときは、先に確認する(キャンセルなら保存しない)。
+        `after`は、保存したあとに呼ぶ(保存しなかったときは呼ばない)。"""
         if stale := self.stale_references():
             open_stale_snapshot_dialog(
                 stale,
                 "保存",
                 lambda: self.refresh_stale_snapshots(
-                    lambda: self.apply_task(path, task_index, task)
+                    lambda: self.apply_task(path, task_index, task, after)
                 ),
-                lambda: self.apply_task(path, task_index, task),
+                lambda: self.apply_task(path, task_index, task, after),
             )
             return
-        self.apply_task(path, task_index, task)
+        self.apply_task(path, task_index, task, after)
 
-    def apply_task(self, path: SectionPath, task_index: int | None, task: Task) -> None:
+    def apply_task(
+        self,
+        path: SectionPath,
+        task_index: int | None,
+        task: Task,
+        after: Callable[[], object] | None = None,
+    ) -> None:
         tasks = self.tasks_in(path)
         if task_index is None:
             if task.id in self.project.used_ids():
@@ -3925,6 +3947,8 @@ class MainView:
             self.gantt.expand_section(path)  # 追加したタスクが、親も含めて見えるように
         self.after_edit()
         self.warn_overallocation(task)
+        if after is not None:
+            after()
 
     def warn_overallocation(self, *tasks: Task, limit: int | None = None) -> None:
         """保存したタスクが担当者の割り当て合計の超過に関わるなら、担当者ごとに通知する(保存は妨げない)。

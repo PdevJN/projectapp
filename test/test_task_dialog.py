@@ -63,6 +63,7 @@ def mount_dialog(
     ratio_limits: RatioLimits | None = None,
     teams: list[Team] | None = None,
     actual_time_optional: bool = True,
+    assigned: list[Task] | None = None,
 ) -> None:
     @ui.page("/")
     def index() -> None:
@@ -71,6 +72,7 @@ def mount_dialog(
             on_click=lambda: open_task_dialog(
                 task,
                 saved.append,
+                on_save_assign=None if assigned is None else assigned.append,
                 work_start=work_start,
                 on_delete=None
                 if deleted is None
@@ -3716,13 +3718,20 @@ async def test_the_quick_dialog_refuses_a_date_only_actual_when_required(
     assert "両方" in user.find(marker="quick-error").elements.pop().text
 
 
-def mount_detail_dialog(name: str, created: list[Task]) -> None:
+def mount_detail_dialog(
+    name: str, created: list[Task], assigned: list[Task] | None = None
+) -> None:
     @ui.page("/")
     def index() -> None:
         ui.button(
             "open",
             on_click=lambda: open_detailed_task_dialog(
-                name, date(2026, 11, 20), 6.0, time(9, 0), created.append
+                name,
+                date(2026, 11, 20),
+                6.0,
+                time(9, 0),
+                created.append,
+                None if assigned is None else assigned.append,
             ),
         ).mark("open")
 
@@ -3920,3 +3929,82 @@ async def test_editing_the_last_row_after_switching_suggests_the_status(
     user.find(marker="task-interval-1-end-date").clear()
     user.find(marker="task-interval-1-end-time").clear()  # 終了のない区間になる
     assert value_of(user, "task-status") == Status.RUNNING
+
+
+# --- 保存後にアサイン画面を開く(要望 157) ---
+
+
+async def test_the_add_dialog_hands_the_task_to_assign_when_checked(user: User) -> None:
+    saved: list[Task] = []
+    assigned: list[Task] = []
+    mount_dialog(None, saved, assigned=assigned)
+    await open_dialog(user)
+    user.find(marker="task-name").type("設計")
+    with user.client:
+        user.find(marker="task-assign-after").elements.pop().set_value(True)
+    user.find(marker="task-save").click()
+    assert [t.name for t in assigned] == ["設計"]
+    assert saved == []
+
+
+async def test_the_add_dialog_saves_normally_when_unchecked(user: User) -> None:
+    saved: list[Task] = []
+    assigned: list[Task] = []
+    mount_dialog(None, saved, assigned=assigned)
+    await open_dialog(user)
+    user.find(marker="task-name").type("設計")
+    user.find(marker="task-save").click()
+    assert [t.name for t in saved] == ["設計"]
+    assert assigned == []
+
+
+async def test_a_done_task_is_saved_normally_even_when_checked(user: User) -> None:
+    saved: list[Task] = []
+    assigned: list[Task] = []
+    mount_dialog(None, saved, assigned=assigned)
+    await open_dialog(user)
+    user.find(marker="task-name").type("設計")
+    with user.client:
+        user.find(marker="task-assign-after").elements.pop().set_value(True)
+        user.find(marker="task-status").elements.pop().set_value(Status.DONE)
+    user.find(marker="task-save").click()
+    assert [t.name for t in saved] == ["設計"]
+    assert assigned == []
+
+
+async def test_the_edit_dialog_has_no_assign_checkbox(user: User) -> None:
+    mount_dialog(Task("既存"), [], assigned=[])
+    await open_dialog(user)
+    await user.should_not_see(marker="task-assign-after")
+
+
+async def test_the_add_dialog_without_a_handler_has_no_assign_checkbox(
+    user: User,
+) -> None:
+    mount_dialog(None, [])
+    await open_dialog(user)
+    await user.should_not_see(marker="task-assign-after")
+
+
+async def test_the_detail_dialog_hands_the_task_to_assign_when_checked(
+    user: User,
+) -> None:
+    created: list[Task] = []
+    assigned: list[Task] = []
+    mount_detail_dialog("新規", created, assigned)
+    await open_dialog(user)
+    with user.client:
+        user.find(marker="detail-assign-after").elements.pop().set_value(True)
+    user.find(marker="detail-save").click()
+    assert [t.name for t in assigned] == ["新規"]
+    assert created == []
+
+
+async def test_the_detail_dialog_creates_normally_when_unchecked(user: User) -> None:
+    created: list[Task] = []
+    assigned: list[Task] = []
+    mount_detail_dialog("新規", created, assigned)
+    await open_dialog(user)
+    user.find(marker="detail-save").click()
+    assert [t.name for t in created] == ["新規"]
+    assert assigned == []
