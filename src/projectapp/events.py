@@ -1,8 +1,8 @@
 """イベントカレンダーの規則(検証・段の割り当て・列との重なり・セルの色)。NiceGUI に依存しない。"""
 
 import re
-from dataclasses import replace
-from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, timedelta
 
 from projectapp.models import (
@@ -11,9 +11,13 @@ from projectapp.models import (
     MIN_YEAR,
     Event,
     Project,
+    Section,
+    SectionPath,
+    Task,
     has_control_char,
+    walk_sections,
 )
-from projectapp.timeline import Column
+from projectapp.timeline import Column, Schedule, effective_end, effective_start
 
 # CSS の名前付き色(CSS Color Module Level 4)。キーは小文字、値は #rrggbb。transparent は含めない
 CSS_COLORS: dict[str, str] = {
@@ -321,3 +325,96 @@ class EffectiveHolidays:
                 key,
             )
         return self._value
+
+
+@dataclass(frozen=True)
+class SectionSpan:
+    """取り込みの一覧の 1 行(セクション、またはそのセクション直下のタスク)。期間が出せなければ None。
+
+    セクションの期間は、中のタスク(サブセクションを含む)の実効の日程から。`task_id`が None ならセクションの行。
+    """
+
+    path: SectionPath
+    name: str
+    depth: int
+    start: date | None
+    end: date | None
+    task_id: str | None = None
+
+    @property
+    def key(self) -> tuple[SectionPath, str | None]:
+        return self.path, self.task_id
+
+
+def task_period(
+    task: Task, project: Project, holidays: Mapping[date, str], schedule: Schedule
+) -> tuple[date, date] | None:
+    """タスクの実効の開始日と完了日。どちらかが出なければ None。"""
+    start = effective_start(task, project, dict(holidays), schedule)
+    end = effective_end(task, project, dict(holidays), schedule)
+    return (start.date(), end.date()) if start is not None and end is not None else None
+
+
+def section_period(
+    section: Section,
+    project: Project,
+    holidays: Mapping[date, str],
+    schedule: Schedule,
+) -> tuple[date, date] | None:
+    """中のタスクの、最小の実効開始日から最大の実効完了日。日付が出ないタスクは数えない。"""
+    periods = [
+        p
+        for task in section.all_tasks()
+        if (p := task_period(task, project, holidays, schedule))
+    ]
+    if not periods:
+        return None
+    return min(p[0] for p in periods), max(p[1] for p in periods)
+
+
+def section_spans(project: Project, holidays: Mapping[date, str]) -> list[SectionSpan]:
+    """全セクションを画面の並び(深さ優先)で、各セクションの直下のタスクをその次に、期間つきで返す。"""
+    schedule = Schedule(project, dict(holidays))
+    spans = []
+    for path, section in walk_sections(project.sections):
+        period = section_period(section, project, holidays, schedule) or (None, None)
+        spans.append(SectionSpan(path, section.name, len(path) - 1, *period))
+        for task in section.tasks:
+            period = task_period(task, project, holidays, schedule) or (None, None)
+            spans.append(SectionSpan(path, task.name, len(path), *period, task.id))
+    return spans
+
+
+def import_sections(
+    project: Project,
+    holidays: Mapping[date, str],
+    picks: Sequence[tuple[SectionPath, str | None]],
+    closed_keys: Collection[tuple[SectionPath, str | None]] = (),
+) -> tuple[list[Event], int]:
+    """選んだ行(セクションは (パス, None)、タスクは (パス, タスクの id))を、灰色のイベントとして足した一覧(並べ替え済み)と、足さなかった件数を返す。
+
+    文字列はセクション名・タスク名(上限で切る)。`closed_keys`に入れた行は、足すイベントを「稼働日を休みにする」にする。
+    期間が出ないもの、同じ文字列・同じ期間のイベントがあるものは足さない。project は書き換えない。
+    """
+    wanted = {(tuple(path), task_id) for path, task_id in picks}
+    result = list(project.events)
+    seen = {(e.text, e.start, e.end) for e in result}
+    skipped = 0
+    for span in section_spans(project, holidays):
+        if span.key not in wanted:
+            continue
+        text = span.name.strip()[:MAX_EVENT_TEXT_LENGTH]
+        if span.start is None or span.end is None or not text:
+            skipped += 1
+        elif (text, span.start, span.end) in seen:
+            skipped += 1
+        else:
+            seen.add((text, span.start, span.end))
+            result.append(
+                Event(
+                    span.start, span.end, text, "gray", closed=span.key in closed_keys
+                )
+            )
+    merged = sort_events(result)
+    validate_events(merged)
+    return merged, skipped

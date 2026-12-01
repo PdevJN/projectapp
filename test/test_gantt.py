@@ -165,6 +165,7 @@ class Recorder:
             overview_section=lambda path: self.events.append(
                 ("overview_section", (path,))
             ),
+            events_section=lambda path: self.events.append(("events_section", (path,))),
             overview_summary=lambda task_id: self.events.append(
                 ("overview_summary", (task_id,))
             ),

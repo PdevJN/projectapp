@@ -330,3 +330,145 @@ def test_effective_holidays_cache_follows_the_events_and_the_base() -> None:
     assert cache.get(project, {date(2026, 10, 12): "祝"}) == {
         date(2026, 10, 12): "祝"
     }  # 祝日の差し替えに追従する
+
+
+# --- 要望 173: セクションをイベントに取り込む ---
+
+
+def section_project() -> Project:
+    from datetime import datetime
+
+    from projectapp.models import Section, Task, TaskKind
+
+    def dated(name: str, start: str, end: str) -> Task:
+        return Task(
+            name,
+            planned_start=datetime.fromisoformat(f"{start}T09:00"),
+            planned_end=datetime.fromisoformat(f"{end}T18:00"),
+        )
+
+    return Project(
+        "p",
+        base_date=date(2026, 10, 5),
+        sections=[
+            Section(
+                "設計",
+                [dated("a", "2026-10-06", "2026-10-08"), Task("日付なし")],
+                [Section("詳細", [dated("b", "2026-10-12", "2026-10-14")])],
+            ),
+            Section("空", [Task("日付なし")]),
+            Section(
+                "節目",
+                [
+                    Task(
+                        "締切",
+                        kind=TaskKind.CHECKPOINT,
+                        deadline=datetime.fromisoformat("2026-10-20T00:00"),
+                    )
+                ],
+            ),
+        ],
+    )
+
+
+def test_section_spans_lists_sections_and_their_tasks_with_depth_and_period() -> None:
+    from projectapp.events import section_spans
+
+    spans = section_spans(section_project(), {})
+    assert [
+        (s.path, s.name, s.depth, s.start, s.end, s.task_id is not None) for s in spans
+    ] == [
+        ((0,), "設計", 0, date(2026, 10, 6), date(2026, 10, 14), False),
+        ((0,), "a", 1, date(2026, 10, 6), date(2026, 10, 8), True),
+        ((0,), "日付なし", 1, None, None, True),
+        ((0, 0), "詳細", 1, date(2026, 10, 12), date(2026, 10, 14), False),
+        ((0, 0), "b", 2, date(2026, 10, 12), date(2026, 10, 14), True),
+        ((1,), "空", 0, None, None, False),
+        ((1,), "日付なし", 1, None, None, True),
+        ((2,), "節目", 0, date(2026, 10, 20), date(2026, 10, 20), False),
+        ((2,), "締切", 1, date(2026, 10, 20), date(2026, 10, 20), True),
+    ]
+
+
+def test_import_picks_a_single_task_as_an_event_named_after_the_task() -> None:
+    from projectapp.events import import_sections
+
+    project = section_project()
+    task_id = project.sections[0].tasks[0].id
+    merged, skipped = import_sections(project, {}, [((0,), task_id)])
+    assert skipped == 0
+    assert [(e.text, e.start, e.end) for e in merged] == [
+        ("a", date(2026, 10, 6), date(2026, 10, 8))
+    ]
+
+
+def test_import_skips_a_task_without_period() -> None:
+    from projectapp.events import import_sections
+
+    project = section_project()
+    task_id = project.sections[0].tasks[1].id
+    merged, skipped = import_sections(project, {}, [((0,), task_id)])
+    assert merged == [] and skipped == 1
+
+
+def test_import_sections_makes_gray_events_named_after_sections() -> None:
+    from projectapp.events import import_sections
+
+    merged, skipped = import_sections(
+        section_project(), {}, [((0,), None), ((2,), None)]
+    )
+    assert skipped == 0
+    assert [(e.text, e.start, e.end, e.color, e.closed) for e in merged] == [
+        ("設計", date(2026, 10, 6), date(2026, 10, 14), "gray", False),
+        ("節目", date(2026, 10, 20), date(2026, 10, 20), "gray", False),
+    ]
+    validate_events(merged)
+
+
+def test_import_sections_keeps_existing_events_sorted() -> None:
+    from projectapp.events import import_sections
+
+    project = section_project()
+    project.events = [event("2026-10-01", "2026-10-02", "前", id="e1")]
+    merged, _ = import_sections(project, {}, [((2,), None)])
+    assert [e.text for e in merged] == ["前", "節目"]
+    assert merged[0].id == "e1"
+
+
+def test_import_sections_skips_same_text_and_period_and_no_period() -> None:
+    from projectapp.events import import_sections
+
+    project = section_project()
+    project.events = [event("2026-10-12", "2026-10-14", "詳細", id="e1")]
+    merged, skipped = import_sections(project, {}, [((0, 0), None), ((1,), None)])
+    assert len(merged) == 1
+    assert skipped == 2
+
+
+def test_import_sections_cuts_long_names_at_the_limit() -> None:
+    from projectapp.events import import_sections
+    from projectapp.models import MAX_EVENT_TEXT_LENGTH
+
+    project = section_project()
+    project.sections[2].name = "あ" * 40
+    merged, _ = import_sections(project, {}, [((2,), None)])
+    assert merged[0].text == "あ" * MAX_EVENT_TEXT_LENGTH
+
+
+def test_import_closes_only_the_rows_marked_as_closed() -> None:
+    from projectapp.events import import_sections
+
+    project = section_project()
+    task_id = project.sections[0].tasks[0].id
+    picks = [((0,), task_id), ((2,), None)]
+    merged, _ = import_sections(project, {}, picks, closed_keys={((2,), None)})
+    assert [(e.text, e.closed) for e in merged] == [("a", False), ("節目", True)]
+
+
+def test_import_ignores_a_closed_mark_on_a_row_that_is_not_picked() -> None:
+    from projectapp.events import import_sections
+
+    merged, _ = import_sections(
+        section_project(), {}, [((2,), None)], closed_keys={((0,), None)}
+    )
+    assert [e.closed for e in merged] == [False]

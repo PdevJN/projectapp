@@ -755,6 +755,7 @@ class GanttActions:
     copy_section: Callable[[SectionPath], object] = lambda path: None
     rename_section: Callable[[SectionPath], object] = lambda path: None
     overview_section: Callable[[SectionPath], object] = lambda path: None
+    events_section: Callable[[SectionPath], object] = lambda path: None
     overview_summary: Callable[[str], object] = lambda task_id: None
     delete_section: Callable[[SectionPath], object] = lambda path: None
     move_section: Callable[[SectionPath, SectionPath], object] = lambda src, dst: (
@@ -2179,6 +2180,11 @@ class GanttChart:
                     "系統図…",
                     "section-context-overview",
                     lambda p: self.actions.overview_section(p),
+                ),
+                (
+                    "イベントに取り込み…",
+                    "section-context-events",
+                    lambda p: self.actions.events_section(p),
                 ),
             ):
                 ui.menu_item(
