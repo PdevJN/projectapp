@@ -291,7 +291,7 @@ class ViewOptions:
     show_alerts: bool = True  # 予定超過の赤みと、割り当て超過の縞
     show_events: bool = True  # イベントの帯とセルの色
     show_today: bool = True  # 今日の赤い縦線
-    show_baseline: bool = True  # 元の計画の棒(プレビューの表示項目。要望 164)
+    show_baseline: bool = False  # 元の計画の棒(要望 164)。読み取り専用のときだけ見る。プレビューが明示して渡し、アサイン専用画面などの埋め込みには出さない
     read_only: bool = False  # 編集の部品・クリック・ドラッグをなくす
     selectable: bool = False  # 行と見出しの先頭に、出力のチェックボックスを出す(読み取り専用のときだけ)
     excluded: frozenset[str] = frozenset()  # チェックを外したタスクの id。薄く描く

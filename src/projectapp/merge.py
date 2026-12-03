@@ -17,6 +17,7 @@ from projectapp.baseline import prune, summary
 from projectapp.history_log import earliest, merge_logs, reconcile
 from projectapp.models import (
     Assignee,
+    Baseline,
     Category,
     Event,
     ExtraEffort,
@@ -248,8 +249,8 @@ SETTING_LABELS = {
     "start_delay_color": "着工遅れの帯の色",
     "ratio_limit_upper": "相対比率の上限",
     "ratio_limit_lower": "相対比率の下限",
-    "baseline": "ベースライン",
 }
+BASELINE_LABEL = "ベースライン"
 
 
 def _members(project: Project) -> dict[str, Record]:
@@ -445,6 +446,33 @@ def fill_empty_weeks(
     return result, filled
 
 
+def _merge_baseline(
+    merger: _Merger, base: Project, ours: Project, theirs: Project
+) -> Baseline | None:
+    """ベースラインを 1 まとまりの値として 3 者マージする。
+    読み込みで、ないタスクの分が捨てられるので、比べるのは 3 者すべてにあるタスクの分だけ(タスクを消しただけの側は、変えていない扱い)。
+    採るのは、選んだ側の元の値(取り直した側で足したタスクの分を残す)。"""
+    common = (
+        {t.id for t in base.all_tasks()}
+        & {t.id for t in ours.all_tasks()}
+        & {t.id for t in theirs.all_tasks()}
+    )
+    b, o, t = (prune(p.baseline, common) for p in (base, ours, theirs))
+    if o == t or b == t:
+        return ours.baseline
+    if b == o:
+        return theirs.baseline
+    conflict = Conflict(
+        "setting",
+        "設定",
+        "設定",
+        BASELINE_LABEL,
+        summary(ours.baseline),
+        summary(theirs.baseline),
+    )
+    return ours.baseline if merger.pick(conflict) == OURS else theirs.baseline
+
+
 def merge_projects(
     base: Project,
     ours: Project,
@@ -463,7 +491,6 @@ def merge_projects(
         _settings(base),
         _settings(ours),
         _settings(theirs),
-        display=lambda name, value: summary(value) if name == "baseline" else value,
     )
     assert settings is not None
     teams = merger.collection(
@@ -810,7 +837,8 @@ def merge_projects(
         url_templates=[UrlTemplate(key, r["pattern"]) for key, r in templates.items()],
     )
     project.baseline = prune(
-        copy.deepcopy(settings["baseline"]), [t.id for t in project.all_tasks()]
+        copy.deepcopy(_merge_baseline(merger, base, ours, theirs)),
+        [t.id for t in project.all_tasks()],
     )
     project.history = merge_logs(ours.history, theirs.history)
     project.history_since = earliest(ours.history_since, theirs.history_since)

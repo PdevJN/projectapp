@@ -204,3 +204,11 @@ async def test_the_preview_checkbox_is_hidden_without_a_baseline(
     with view.client:
         view.enter_preview()
     assert not preview_box(view).visible
+
+
+async def test_an_embedded_read_only_chart_does_not_draw_baselines(user: User) -> None:
+    """アサイン専用画面などの埋め込み(show_baseline を指定しない読み取り専用)には出さない。"""
+    mount(moved(), ViewOptions(read_only=True))
+    await user.open("/")
+    await user.should_see("設計")
+    await user.should_not_see(marker="baseline-0-0")

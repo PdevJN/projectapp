@@ -8,6 +8,7 @@ import pytest
 from projectapp.extract import extract
 from projectapp.merge import THEIRS, merge_projects
 from projectapp.models import Baseline, BaselineSpan, Project, Section, Task
+from projectapp.storage import dumps_project, parse_project
 
 pytestmark = pytest.mark.smoke
 
@@ -70,3 +71,63 @@ def test_extract_without_a_moved_span_gives_the_child_none() -> None:
     done = extract(project, ["b"], "子")
     assert done.child.baseline is None
     assert done.parent.baseline == project.baseline
+
+
+def roundtrip(project: Project) -> Project:
+    """git のマージと同じく、ファイルの文字列を経由する(読み込みで、ないタスクの分が捨てられる)。"""
+    return parse_project(dumps_project(project), project.name)
+
+
+def three_tasks() -> Project:
+    project = base_project()
+    project.sections[0].tasks.append(
+        Task("試験", planned_start=datetime(2026, 10, 9, 9), id="c")
+    )
+    project.baseline = Baseline(
+        datetime(2026, 12, 1, 10, 30), {"a": SPAN, "b": SPAN, "c": SPAN}
+    )
+    return project
+
+
+def without(project: Project, task_id: str) -> Project:
+    copy = deepcopy(project)
+    copy.sections[0].tasks = [t for t in copy.sections[0].tasks if t.id != task_id]
+    return copy
+
+
+def test_deleting_different_tasks_is_not_a_baseline_conflict() -> None:
+    base = three_tasks()
+    result = merge_projects(
+        roundtrip(base), roundtrip(without(base, "b")), roundtrip(without(base, "c"))
+    )
+    assert [c for c in result.conflicts if c.field == "ベースライン"] == []
+    assert result.project.baseline is not None
+    assert set(result.project.baseline.spans) == {"a"}
+
+
+def test_retaking_on_one_side_wins_over_a_deletion_on_the_other() -> None:
+    base = three_tasks()
+    ours = without(base, "b")
+    theirs = deepcopy(base)
+    theirs.baseline = Baseline(
+        datetime(2026, 12, 2, 9, 0), {"a": SPAN, "b": SPAN, "c": SPAN}
+    )
+    result = merge_projects(roundtrip(base), roundtrip(ours), roundtrip(theirs))
+    assert [c for c in result.conflicts if c.field == "ベースライン"] == []
+    assert result.project.baseline is not None
+    assert result.project.baseline.taken_at == datetime(2026, 12, 2, 9, 0)
+    assert set(result.project.baseline.spans) == {"a", "c"}
+
+
+def test_a_retake_keeps_the_span_of_a_task_added_on_that_side() -> None:
+    base = three_tasks()
+    ours = deepcopy(base)
+    ours.sections[0].tasks.append(
+        Task("追加", planned_start=datetime(2026, 10, 12, 9), id="x")
+    )
+    ours.baseline = Baseline(
+        datetime(2026, 12, 2, 9, 0), {"a": SPAN, "b": SPAN, "c": SPAN, "x": SPAN}
+    )
+    result = merge_projects(roundtrip(base), roundtrip(ours), roundtrip(base))
+    assert result.project.baseline is not None
+    assert "x" in result.project.baseline.spans

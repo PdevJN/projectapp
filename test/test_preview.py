@@ -33,6 +33,7 @@ def test_settings_become_read_only_view_options() -> None:
         show_alerts=True,
         read_only=True,
         selectable=True,
+        show_baseline=True,  # プレビューは明示して渡す(既定は False。要望 164)
     )
 
 
