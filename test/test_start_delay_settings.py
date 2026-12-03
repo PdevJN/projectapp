@@ -35,8 +35,8 @@ def test_the_defaults_show_everything_with_no_grace() -> None:
     assert MAX_START_DELAY_GRACE == 30
 
 
-def test_the_format_version_is_24() -> None:
-    assert FORMAT_VERSION == 24
+def test_the_format_version_is_current() -> None:
+    assert FORMAT_VERSION == 25
 
 
 def test_the_settings_round_trip() -> None:
@@ -48,7 +48,7 @@ def test_the_settings_round_trip() -> None:
         start_delay_color="#112233",
     )
     raw = json.loads(dumps_project(project))
-    assert raw["version"] == 24
+    assert raw["version"] == FORMAT_VERSION
     assert raw["start_delay_enabled"] is False
     assert raw["start_delay_style"] == "chip"
     assert raw["start_delay_grace"] == 3
@@ -69,7 +69,7 @@ def test_an_old_file_without_the_keys_gets_the_defaults() -> None:
         del raw[key]
     loaded = parse_project(json.dumps(raw), "p")
     assert loaded.start_delay == StartDelaySettings()
-    assert json.loads(dumps_project(loaded))["version"] == 24
+    assert json.loads(dumps_project(loaded))["version"] == FORMAT_VERSION
 
 
 def test_the_color_is_stored_in_lower_case() -> None:

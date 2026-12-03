@@ -6,7 +6,7 @@ import os
 import re
 import secrets
 import shutil
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, time
 from enum import Enum
@@ -14,6 +14,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from projectapp.baseline import prune
 from projectapp.categories import (
     COLORS,
     migrate_legacy,
@@ -25,6 +26,8 @@ from projectapp.icons import is_valid_icon
 from projectapp.linkgraph import validate_links
 from projectapp.history_log import without_history
 from projectapp.models import (
+    Baseline,
+    BaselineSpan,
     EXTRA_EFFORT_DECIMALS,
     HISTORY_FIELDS,
     MAX_EXTRA_EFFORTS,
@@ -1018,6 +1021,29 @@ def _optional_moment(value: Any, label: str) -> datetime | None:
     return _datetime(value)
 
 
+def _baseline(value: Any, ids: Collection[str]) -> Baseline | None:
+    """ベースライン(要望 164)。形式が違えば ValueError。プロジェクトにないタスクの分は捨てる。"""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("spans"), dict):
+        raise ValueError(f"ベースラインが正しくありません: {value!r}")
+    taken_at = _history_moment(value.get("taken_at"), "ベースラインの保存日時")
+    if taken_at is None:
+        raise ValueError("ベースラインの保存日時がありません")
+    spans: dict[str, BaselineSpan] = {}
+    for key, raw in value["spans"].items():
+        if not isinstance(raw, dict):
+            raise ValueError(f"ベースラインの日程が正しくありません: {raw!r}")
+        start = _history_moment(raw.get("start"), "ベースラインの開始")
+        end = _history_moment(raw.get("end"), "ベースラインの完了")
+        if start is None or end is None:
+            raise ValueError(f"ベースラインの日程が足りません: {raw!r}")
+        if end < start:
+            raise ValueError(f"ベースラインの完了が開始より前です: {raw!r}")
+        spans[str(key)] = BaselineSpan(start, end)
+    return prune(Baseline(taken_at, spans), ids)
+
+
 def _reference_value(raw: Any) -> ReferenceValue | None:
     """保存したスナップショットを読む。null・キーなしは None。形が崩れていれば ValueError。"""
     if raw is None:
@@ -1602,6 +1628,11 @@ def parse_project(text: str, name: str) -> Project:
         history_since=_history_moment(raw.get("history_since"), "history_since")
         if ctx.version >= 21
         else None,
+    )
+    project.baseline = (
+        _baseline(raw.get("baseline"), [t.id for t in project.all_tasks()])
+        if ctx.version >= 25
+        else None
     )
     for task in project.all_tasks():
         if task.kind is TaskKind.REFERENCE:
