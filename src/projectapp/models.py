@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from projectapp import clock
 
-FORMAT_VERSION = 24  # プロジェクトファイルの形式のバージョン。キーのない古いファイルは 1 として読む(2: メンバーとセクションの id、担当者はメンバー id で指す。3: カテゴリ、タスクは category_id で指す。4: イベント。5: タスクの進捗度。6: まとめ〔種別と子の id〕。7: メンバーのアイコン。8: 稼働日の上書き。9: タスクのパラメータ。10: タスクの週ごとの担当〔weekly_crew〕。11: プロジェクト参照〔reference_mode・ref_project・ref_snapshot〕。12: PlantUML の通知の設定〔plantuml_overload_notice〕。13: 相対比率の上限・下限〔ratio_limit_upper・ratio_limit_lower〕。14: 稼働日のメモ〔work_days[].note〕。15: イベントの休み〔events[].closed〕。16: メンバーの丸め対象外〔members[].ratio_unclamped〕。17: チーム〔teams・members[].teams〕。18: イベントの色に #rrggbb を許す)。19: メンバーの警告の件数の閾値 warning_limit、20: タスクの追加工数 extra_efforts、21: 変更履歴 history・history_since、22: 日ごとの担当 daily_crew、23: 実績の時刻の省略 actual_time_optional、24: 着工遅れの設定 start_delay_enabled・start_delay_style・start_delay_grace・start_delay_color
+FORMAT_VERSION = 25  # プロジェクトファイルの形式のバージョン。キーのない古いファイルは 1 として読む(2: メンバーとセクションの id、担当者はメンバー id で指す。3: カテゴリ、タスクは category_id で指す。4: イベント。5: タスクの進捗度。6: まとめ〔種別と子の id〕。7: メンバーのアイコン。8: 稼働日の上書き。9: タスクのパラメータ。10: タスクの週ごとの担当〔weekly_crew〕。11: プロジェクト参照〔reference_mode・ref_project・ref_snapshot〕。12: PlantUML の通知の設定〔plantuml_overload_notice〕。13: 相対比率の上限・下限〔ratio_limit_upper・ratio_limit_lower〕。14: 稼働日のメモ〔work_days[].note〕。15: イベントの休み〔events[].closed〕。16: メンバーの丸め対象外〔members[].ratio_unclamped〕。17: チーム〔teams・members[].teams〕。18: イベントの色に #rrggbb を許す)。19: メンバーの警告の件数の閾値 warning_limit、20: タスクの追加工数 extra_efforts、21: 変更履歴 history・history_since、22: 日ごとの担当 daily_crew、23: 実績の時刻の省略 actual_time_optional、24: 着工遅れの設定 start_delay_enabled・start_delay_style・start_delay_grace・start_delay_color、25: ベースライン baseline
 DEFAULT_DAILY_HOURS = 6.5
 DEFAULT_WORK_START = time(9, 0)
 DEFAULT_COLOR = "#4c8bf5"
@@ -437,6 +437,22 @@ class StartDelaySettings:
     color: str = DEFAULT_START_DELAY_COLOR  # 帯の色(#rrggbb)
 
 
+@dataclass(frozen=True)
+class BaselineSpan:
+    """ベースラインの 1 タスク分。保存した時点の実効の開始と、棒の右端(要望 164)。"""
+
+    start: datetime
+    end: datetime
+
+
+@dataclass
+class Baseline:
+    """元の計画(要望 164)。プロジェクト全体で 1 世代。値は日程だけ。"""
+
+    taken_at: datetime  # 保存した日時(分まで)
+    spans: dict[str, BaselineSpan] = field(default_factory=dict)  # タスク id → 日程
+
+
 @dataclass
 class Project:
     name: str
@@ -479,6 +495,7 @@ class Project:
         default_factory=list
     )  # タスクの状態・進捗度・工数の変更履歴(追記のみ。削除したタスクの分も残す)
     history_since: datetime | None = None  # 履歴を記録し始めた日時。これより前は不明
+    baseline: Baseline | None = None  # 元の計画(要望 164)。None はなし
 
     @property
     def ratio_limits(self) -> RatioLimits:

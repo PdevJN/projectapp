@@ -12,7 +12,7 @@ import httpx2
 from nicegui import app, run, ui
 from nicegui.events import KeyEventArguments
 
-from projectapp import clock, history_log, notes
+from projectapp import baseline, clock, history_log, notes
 from projectapp.calendar import load_cache
 from projectapp.events import (
     EffectiveHolidays,
@@ -1002,6 +1002,43 @@ class MainView:
         self.update_trial_band(results)
         self.gantt.note_ids = notes.note_ids(self.project.name)
         self.gantt.set_project(self.project)
+
+    def save_baseline(self) -> None:
+        """今の日程をベースラインにする(要望 164)。あれば上書きを確認する。"""
+
+        def apply() -> None:
+            self.project.baseline = baseline.take(
+                self.project,
+                Schedule(self.project, self.holidays, self.reference_values()),
+                clock.now(),
+            )
+            self.after_edit()
+            ui.notify(
+                f"ベースラインを保存しました({len(self.project.baseline.spans)} 件)"
+            )
+
+        current = self.project.baseline
+        if current is None:
+            apply()
+            return
+        at = current.taken_at
+        open_confirm_dialog(
+            f"ベースライン({at.month:02d}/{at.day:02d} {at:%H:%M} に保存)を今の日程で上書きしますか?",
+            apply,
+            confirm_label="上書き",
+        )
+
+    def clear_baseline(self) -> None:
+        """ベースラインを消す(要望 164)。"""
+        if self.project.baseline is None:
+            ui.notify("ベースラインはありません")
+            return
+
+        def apply() -> None:
+            self.project.baseline = None
+            self.after_edit()
+
+        open_confirm_dialog("ベースラインを消しますか?", apply, confirm_label="消す")
 
     def reset_history(self) -> None:
         """履歴を捨て、いまの内容を確定した状態にする(別のプロジェクトに切り替えたとき・名前をつけて保存したとき)。"""
@@ -2389,9 +2426,11 @@ class MainView:
             if scale is not self.gantt.scale
             else None
         )
-        self.preview = PreviewSettings(start, period[1], scale)
+        self.preview = PreviewSettings(
+            start, period[1], scale, show_baseline=self.gantt.show_baseline
+        )
         self.set_header_visible(False)
-        self.preview_bar.show(self.preview)
+        self.preview_bar.show(self.preview, self.project.baseline is not None)
         self.apply_preview(self.preview)
 
     def exit_preview(self) -> None:
@@ -2409,7 +2448,7 @@ class MainView:
         if self.preview is None or self.saving:
             return  # 保存中は、撮っている画面を変えない
         self.preview_notice = None  # 利用者が設定を変えたので、お知らせは消す
-        start_text, end_text, scale, chips, alerts, events, today = (
+        start_text, end_text, scale, chips, alerts, events, today, shown_baseline = (
             self.preview_bar.read()
         )
         try:
@@ -2446,6 +2485,7 @@ class MainView:
             events,
             self.preview.excluded,
             show_today=today,
+            show_baseline=shown_baseline,
         )
         self.apply_preview(self.preview)
 
@@ -4215,6 +4255,19 @@ class MainView:
                         self.open_overview_project,
                         "menu-open-overview",
                         "K",
+                    ),
+                    None,
+                    MenuItem(
+                        "ベースラインを保存…",
+                        "flag",
+                        self.save_baseline,
+                        "menu-save-baseline",
+                    ),
+                    MenuItem(
+                        "ベースラインを消す",
+                        "flag_circle",
+                        self.clear_baseline,
+                        "menu-clear-baseline",
                     ),
                 ],
             )

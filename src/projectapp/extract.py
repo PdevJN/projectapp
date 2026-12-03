@@ -4,7 +4,9 @@ from collections.abc import Collection, Iterator
 from copy import deepcopy
 from dataclasses import dataclass
 
+from projectapp.baseline import prune
 from projectapp.models import (
+    Baseline,
     MAX_TASK_NAME_LENGTH,
     Project,
     Section,
@@ -77,6 +79,12 @@ def _task_lists(project: Project) -> list[list[Task]]:
         project.tasks,
         *(section.tasks for _, section in walk_sections(project.sections)),
     ]
+
+
+def _moved_baseline(project: Project, moved: set[str]) -> Baseline | None:
+    """移したタスクの分のベースライン。1 件もなければ None。"""
+    kept = prune(project.baseline, moved)
+    return kept if kept is not None and kept.spans else None
 
 
 def extract(project: Project, ids: Collection[str], name: str) -> Extraction:
@@ -156,6 +164,7 @@ def extract(project: Project, ids: Collection[str], name: str) -> Extraction:
         ratio_limit_lower=project.ratio_limit_lower,
         history=[deepcopy(e) for e in project.history if e.task in moved],
         history_since=project.history_since,
+        baseline=_moved_baseline(project, moved),
     )
 
     parent = deepcopy(project)
@@ -189,6 +198,7 @@ def extract(project: Project, ids: Collection[str], name: str) -> Extraction:
             ordered = [reference.id if p in moved else p for p in task.predecessors]
             task.predecessors = list(dict.fromkeys(ordered))
     revert_empty(parent)
+    parent.baseline = prune(parent.baseline, [t.id for t in parent.all_tasks()])
     return Extraction(child, parent, reference.id, len(moved_ids), dropped)
 
 

@@ -10,7 +10,7 @@ from nicegui import Client, context, ui
 from nicegui.events import ValueChangeEventArguments
 
 from projectapp import arrange
-from projectapp import clock, notes
+from projectapp import baseline, clock, notes
 from projectapp.assign_trial import is_assignable
 from projectapp.crew_trial import TrialResult
 from projectapp.daily_crew import Segment, segments
@@ -291,6 +291,7 @@ class ViewOptions:
     show_alerts: bool = True  # 予定超過の赤みと、割り当て超過の縞
     show_events: bool = True  # イベントの帯とセルの色
     show_today: bool = True  # 今日の赤い縦線
+    show_baseline: bool = False  # 元の計画の棒(要望 164)。読み取り専用のときだけ見る。プレビューが明示して渡し、アサイン専用画面などの埋め込みには出さない
     read_only: bool = False  # 編集の部品・クリック・ドラッグをなくす
     selectable: bool = False  # 行と見出しの先頭に、出力のチェックボックスを出す(読み取り専用のときだけ)
     excluded: frozenset[str] = frozenset()  # チェックを外したタスクの id。薄く描く
@@ -892,6 +893,10 @@ class GanttChart:
         self.period_error: ui.label | None = None
         self.syncing_period = False  # 欄を書き換えるあいだは、入力の変更として扱わない
         self.toolbar: ui.row | None = None
+        self.show_baseline = (
+            True  # 元の計画の棒(メイン画面のトグル。保存しない。要望 164)
+        )
+        self.baseline_toggle: ui.button | None = None
         self.scroll_box: ui.element | None = None
         self.move_items: dict[
             str, tuple[ui.menu_item, ui.label]
@@ -1021,6 +1026,7 @@ class GanttChart:
         self.sync_assignee_select()
         self.tasks_by_id = project.task_map()  # 選択の整理は、描き直しを待たずに行う
         self.sync_bulk(restyle=False)
+        self.sync_baseline_toggle()
         self.render.refresh()
 
     def set_filter(self, task_filter: TaskFilter) -> None:
@@ -1776,6 +1782,50 @@ class GanttChart:
         )
         return self.name_width + self.column_px * len(columns)
 
+    def baseline_shown(self) -> bool:
+        """元の棒を描くか。プレビューは表示項目、メイン画面はトグルに従う。"""
+        if self.project.baseline is None:
+            return False
+        return (
+            self.options.show_baseline if self.options.read_only else self.show_baseline
+        )
+
+    def set_show_baseline(self, value: bool) -> None:
+        self.show_baseline = value
+        self.sync_baseline_toggle()
+        self.render.refresh()
+
+    def sync_baseline_toggle(self) -> None:
+        """トグルは、ベースラインがあるときだけ出す。オンは塗った色。"""
+        if self.baseline_toggle is None:
+            return
+        self.baseline_toggle.set_visibility(self.project.baseline is not None)
+        self.baseline_toggle.props(
+            f"color={'primary' if self.show_baseline else 'grey'}"
+        )
+
+    def baseline_bar(
+        self, key: int | str, ti: int, task: Task, columns: list[Column], width: float
+    ) -> None:
+        """元の計画の棒(要望 164)。今と日程が違うときだけ、予定の棒の下の余白に細く出す。"""
+        assert self.project.baseline is not None
+        span = self.project.baseline.spans.get(task.id)
+        if span is None:
+            return
+        end = self.schedule.bar_end(task)
+        if not baseline.differs(span, self.schedule.start(task), end):
+            return
+        placed = bar_span(span.start, span.end, columns)
+        if placed is None or not self.bar_visible(span.start, span.end, columns):
+            return
+        left, length = placed
+        ui.element("div").style(
+            f"position: absolute; left: {from_name(left * width)};"
+            f" width: {max(length * width, MIN_BAR_PX):.1f}px;"
+            f" top: {BAR_TOP_PX + BAR_HEIGHT_PX + 1}px; height: 4px;"
+            " background: rgba(120, 120, 120, 0.45); border-radius: 2px"
+        ).tooltip(baseline.tooltip(span, end)).mark(f"baseline-{key}-{ti}")
+
     def bar_visible(
         self, start: datetime | None, end: datetime | None, columns: list[Column]
     ) -> bool:
@@ -1943,6 +1993,17 @@ class GanttChart:
                 value=self.main_width_factor,
                 on_change=lambda e: self.set_main_width_factor(e.value),
             ).props("dense").classes("shrink-0").tooltip("列の幅").mark("width-toggle")
+            self.baseline_toggle = (
+                ui.button(
+                    icon="flag",
+                    on_click=lambda: self.set_show_baseline(not self.show_baseline),
+                )
+                .props("flat dense")
+                .classes("shrink-0")
+                .tooltip("ベースライン(元の計画)の棒を出す・隠す")
+                .mark("baseline-toggle")
+            )
+            self.sync_baseline_toggle()
             self.build_goto_dialog()
             with ui.column().classes(
                 "gap-0 shrink-0"
@@ -3186,6 +3247,8 @@ class GanttChart:
                 notes := member_notes(task, self.project, self.base_holidays)
             ):
                 self.work_day_strip(key, ti, notes, columns, width)
+            if self.baseline_shown():
+                self.baseline_bar(key, ti, task, columns, width)
             start = self.schedule.start(task)
             end = self.schedule.bar_end(task)
             if task.daily_crew and end is not None:
