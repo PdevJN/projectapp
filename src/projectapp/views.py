@@ -2426,9 +2426,11 @@ class MainView:
             if scale is not self.gantt.scale
             else None
         )
-        self.preview = PreviewSettings(start, period[1], scale)
+        self.preview = PreviewSettings(
+            start, period[1], scale, show_baseline=self.gantt.show_baseline
+        )
         self.set_header_visible(False)
-        self.preview_bar.show(self.preview)
+        self.preview_bar.show(self.preview, self.project.baseline is not None)
         self.apply_preview(self.preview)
 
     def exit_preview(self) -> None:
@@ -2446,7 +2448,7 @@ class MainView:
         if self.preview is None or self.saving:
             return  # 保存中は、撮っている画面を変えない
         self.preview_notice = None  # 利用者が設定を変えたので、お知らせは消す
-        start_text, end_text, scale, chips, alerts, events, today = (
+        start_text, end_text, scale, chips, alerts, events, today, shown_baseline = (
             self.preview_bar.read()
         )
         try:
@@ -2483,6 +2485,7 @@ class MainView:
             events,
             self.preview.excluded,
             show_today=today,
+            show_baseline=shown_baseline,
         )
         self.apply_preview(self.preview)
 

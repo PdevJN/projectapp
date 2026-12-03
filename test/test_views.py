@@ -4334,6 +4334,8 @@ async def test_the_menus_list_their_items_in_order(user: User, tmp_path: Path) -
         ("メンバーとパラメータ", "open-members-parameters"),
         ("ダッシュボード", "menu-open-dashboard"),
         ("系統図…", "menu-open-overview"),
+        ("ベースラインを保存…", "menu-save-baseline"),
+        ("ベースラインを消す", "menu-clear-baseline"),
     ]
     assert menu_icons(user, "menu-file-items") == [
         "folder_open",
@@ -4356,6 +4358,8 @@ async def test_the_menus_list_their_items_in_order(user: User, tmp_path: Path) -
         "groups",
         "dashboard",
         "account_tree",
+        "flag",
+        "flag_circle",
     ]
     assert menu_icons(user, "file-export-items") == [
         "ios_share",

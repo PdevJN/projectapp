@@ -5,7 +5,9 @@ from pathlib import Path
 
 from nicegui.testing import User
 
-from projectapp import clock
+from nicegui import ui
+from projectapp.gantt import BAR_HEIGHT_PX, BAR_TOP_PX, GanttChart, ViewOptions
+from test_gantt import Recorder
 from projectapp.models import Baseline, BaselineSpan, Project, Section, Task
 from projectapp.views import MainView
 from test_views import open_members_view
@@ -89,3 +91,116 @@ async def test_the_menu_has_both_items(user: User, tmp_path: Path) -> None:
     await open_with(user, tmp_path, sample())
     await user.should_see(marker="menu-save-baseline")
     await user.should_see(marker="menu-clear-baseline")
+
+
+NOW = datetime(2026, 10, 9, 10)
+
+
+def moved() -> Project:
+    """元の計画 10/05 9:00〜10/07 18:00、今は 10/09 18:00 まで。"""
+    project = sample()
+    task = project.sections[0].tasks[0]
+    project.baseline = Baseline(
+        datetime(2026, 12, 1, 10, 30),
+        {task.id: BaselineSpan(datetime(2026, 10, 5, 9), datetime(2026, 10, 7, 18))},
+    )
+    task.planned_end = datetime(2026, 10, 9, 18)
+    return project
+
+
+def mount(project: Project, options: ViewOptions | None = None) -> list[GanttChart]:
+    charts: list[GanttChart] = []
+
+    @ui.page("/")
+    def index() -> None:
+        chart = GanttChart(project, {}, Recorder().actions, now=lambda: NOW)
+        if options is not None:
+            chart.options = options
+        charts.append(chart)
+        chart.build()
+
+    return charts
+
+
+async def test_a_moved_task_gets_a_baseline_bar_below_its_bar(user: User) -> None:
+    mount(moved())
+    await user.open("/")
+    await user.should_see(marker="baseline-0-0")
+    bar = user.find(marker="baseline-0-0").elements.pop()
+    assert bar._style["top"] == f"{BAR_TOP_PX + BAR_HEIGHT_PX + 1}px"
+    assert bar._style["height"] == "4px"
+
+
+async def test_the_baseline_bar_tooltip(user: User) -> None:
+    mount(moved())
+    await user.open("/")
+    await user.should_see("元の計画 10/05〜10/07(今は完了が +2日)")
+
+
+async def test_no_bar_when_the_dates_are_unchanged(user: User) -> None:
+    project = moved()
+    project.sections[0].tasks[0].planned_end = datetime(2026, 10, 7, 18)
+    mount(project)
+    await user.open("/")
+    await user.should_not_see(marker="baseline-0-0")
+
+
+async def test_no_toggle_without_a_baseline(user: User) -> None:
+    mount(sample())
+    await user.open("/")
+    await user.should_see(marker="chart-toolbar")
+    await user.should_not_see(marker="baseline-toggle")
+
+
+async def test_the_toggle_hides_the_bars(user: User) -> None:
+    charts = mount(moved())
+    await user.open("/")
+    user.find(marker="baseline-toggle").click()
+    assert charts[0].show_baseline is False
+    await user.should_not_see(marker="baseline-0-0")
+
+
+async def test_the_preview_option_hides_the_bars(user: User) -> None:
+    mount(moved(), ViewOptions(read_only=True, show_baseline=False))
+    await user.open("/")
+    await user.should_not_see(marker="baseline-0-0")
+
+
+async def test_the_toggle_survives_leaving_the_preview(user: User) -> None:
+    charts = mount(moved())
+    await user.open("/")
+    user.find(marker="baseline-toggle").click()
+    with charts[0].toolbar:  # 描き直しのコンテキスト
+        charts[0].set_options(ViewOptions(read_only=True))
+        charts[0].set_options(ViewOptions())
+    assert charts[0].show_baseline is False
+    await user.should_not_see(marker="baseline-0-0")
+
+
+def preview_box(view: MainView) -> ui.checkbox:
+    return view.preview_bar.baseline
+
+
+async def test_the_preview_checkbox_follows_the_main_toggle(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_with(user, tmp_path, moved())
+    with view.client:
+        view.gantt.set_show_baseline(False)
+        view.enter_preview()
+    assert preview_box(view).visible
+    assert preview_box(view).value is False
+    assert view.preview is not None and view.preview.show_baseline is False
+    with view.client:
+        preview_box(view).set_value(True)
+    assert view.preview is not None and view.preview.show_baseline is True
+    await user.should_see(marker="baseline-0-0")
+
+
+async def test_the_preview_checkbox_is_hidden_without_a_baseline(
+    user: User, tmp_path: Path
+) -> None:
+    view = await open_with(user, tmp_path, sample())
+    with view.client:
+        view.enter_preview()
+    assert not preview_box(view).visible

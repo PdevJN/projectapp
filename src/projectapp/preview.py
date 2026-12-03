@@ -53,6 +53,7 @@ class PreviewSettings:
         frozenset()
     )  # PlantUML と画像に出さないタスクの id(チェックを外したもの)
     show_today: bool = True
+    show_baseline: bool = True  # 元の計画の棒(要望 164)
 
     def to_options(
         self, on_select: Callable[[list[str], bool], object] | None = None
@@ -64,6 +65,7 @@ class PreviewSettings:
             show_alerts=self.show_alerts,
             show_events=self.show_events,
             show_today=self.show_today,
+            show_baseline=self.show_baseline,
             read_only=True,
             selectable=True,
             excluded=self.excluded,
@@ -159,6 +161,9 @@ class PreviewBar:
                             self.today = ui.checkbox("今日", value=True).mark(
                                 "preview-today"
                             )
+                            self.baseline = ui.checkbox(
+                                "ベースライン", value=True
+                            ).mark("preview-baseline")
                 ui.space()
                 ui.button(
                     "戻る", icon="arrow_back", on_click=lambda: self.on_back()
@@ -204,6 +209,7 @@ class PreviewBar:
             self.alerts,
             self.events,
             self.today,
+            self.baseline,
         ):
             widget.on_value_change(lambda _event: self.on_change())
         self.select_all.on_value_change(self.on_select_all_changed)
@@ -231,7 +237,7 @@ class PreviewBar:
             self.syncing = False
         self.select_count.set_text(f"{selected} / {total} 件を出力")
 
-    def show(self, settings: PreviewSettings) -> None:
+    def show(self, settings: PreviewSettings, has_baseline: bool = False) -> None:
         """初期値を入れて出す。値を入れる間は、変更の通知を出さない。"""
         callback, self.on_change = self.on_change, lambda: None
         try:
@@ -241,6 +247,8 @@ class PreviewBar:
             self.alerts.set_value(settings.show_alerts)
             self.events.set_value(settings.show_events)
             self.today.set_value(settings.show_today)
+            self.baseline.set_value(settings.show_baseline)
+            self.baseline.set_visibility(has_baseline)  # ベースラインがあるときだけ
         finally:
             self.on_change = callback
         self.set_error(None)
@@ -252,7 +260,7 @@ class PreviewBar:
         if self.box is not None:
             self.box.set_visibility(False)
 
-    def read(self) -> tuple[str, str, Scale, bool, bool, bool, bool]:
+    def read(self) -> tuple[str, str, Scale, bool, bool, bool, bool, bool]:
         start, end = split_period(self.period.value or "")
         return (
             start,
@@ -262,6 +270,7 @@ class PreviewBar:
             bool(self.alerts.value),
             bool(self.events.value),
             bool(self.today.value),
+            bool(self.baseline.value),
         )
 
     def set_error(self, text: str | None) -> None:
