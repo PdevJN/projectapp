@@ -13,6 +13,7 @@ from typing import Any
 
 from projectapp import clock
 from projectapp.events import sort_events
+from projectapp.baseline import prune, summary
 from projectapp.history_log import earliest, merge_logs, reconcile
 from projectapp.models import (
     Assignee,
@@ -247,6 +248,7 @@ SETTING_LABELS = {
     "start_delay_color": "着工遅れの帯の色",
     "ratio_limit_upper": "相対比率の上限",
     "ratio_limit_lower": "相対比率の下限",
+    "baseline": "ベースライン",
 }
 
 
@@ -461,6 +463,7 @@ def merge_projects(
         _settings(base),
         _settings(ours),
         _settings(theirs),
+        display=lambda name, value: summary(value) if name == "baseline" else value,
     )
     assert settings is not None
     teams = merger.collection(
@@ -805,6 +808,9 @@ def merge_projects(
             for key, r in parameters.items()
         ],
         url_templates=[UrlTemplate(key, r["pattern"]) for key, r in templates.items()],
+    )
+    project.baseline = prune(
+        copy.deepcopy(settings["baseline"]), [t.id for t in project.all_tasks()]
     )
     project.history = merge_logs(ours.history, theirs.history)
     project.history_since = earliest(ours.history_since, theirs.history_since)
