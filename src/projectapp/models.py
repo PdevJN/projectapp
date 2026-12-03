@@ -437,6 +437,22 @@ class StartDelaySettings:
     color: str = DEFAULT_START_DELAY_COLOR  # 帯の色(#rrggbb)
 
 
+@dataclass(frozen=True)
+class BaselineSpan:
+    """ベースラインの 1 タスク分。保存した時点の実効の開始と、棒の右端(要望 164)。"""
+
+    start: datetime
+    end: datetime
+
+
+@dataclass
+class Baseline:
+    """元の計画(要望 164)。プロジェクト全体で 1 世代。値は日程だけ。"""
+
+    taken_at: datetime  # 保存した日時(分まで)
+    spans: dict[str, BaselineSpan] = field(default_factory=dict)  # タスク id → 日程
+
+
 @dataclass
 class Project:
     name: str
@@ -479,6 +495,7 @@ class Project:
         default_factory=list
     )  # タスクの状態・進捗度・工数の変更履歴(追記のみ。削除したタスクの分も残す)
     history_since: datetime | None = None  # 履歴を記録し始めた日時。これより前は不明
+    baseline: Baseline | None = None  # 元の計画(要望 164)。None はなし
 
     @property
     def ratio_limits(self) -> RatioLimits:
