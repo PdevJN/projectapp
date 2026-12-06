@@ -108,6 +108,23 @@ async def test_hidden_for_band_only(user: User) -> None:
     await user.should_not_see(marker=MARK)
 
 
+async def test_band_only_keeps_the_band_tip_line(user: User) -> None:
+    """帯だけ: チップは出さないが、参照行の帯のホバーの行は残す(参照行には帯がないため)。"""
+    mount(VALUE, start_delay_style=StartDelayStyle.BAND)
+    await user.open("/")
+    await user.should_see(marker="bar-top-0")
+    tip = tooltips_targeting(user.find(marker="bar-top-0").elements.pop())[0]
+    assert "着工遅れ 2 件" in tip.split("\n")
+
+
+async def test_turned_off_has_no_band_tip_line(user: User) -> None:
+    mount(VALUE, start_delay_enabled=False)
+    await user.open("/")
+    await user.should_see(marker="bar-top-0")
+    tip = tooltips_targeting(user.find(marker="bar-top-0").elements.pop())[0]
+    assert "着工遅れ" not in tip
+
+
 async def test_hidden_without_delays(user: User) -> None:
     mount(replace(VALUE, start_delays=()))
     await user.open("/")

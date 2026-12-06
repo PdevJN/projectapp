@@ -333,8 +333,17 @@ class ReferenceValue:
     ] = ()  # 参照先で今も続いている着工遅れ。日数の多い順。参照先自身の設定で判定する(要望 167)
 
     def same_as(self, other: "ReferenceValue") -> bool:
-        """取得日時を除いて同じ値か(スナップショットが古いかの判定)。"""
-        return replace(self, taken_at=None) == replace(other, taken_at=None)
+        """取得日時を除いて同じ値か(スナップショットが古いかの判定)。
+        着工遅れは種類とタスク名だけを比べる(続いている間は日数が毎日増えるため。要望 167)。"""
+        return (
+            replace(self, taken_at=None, start_delays=())
+            == replace(other, taken_at=None, start_delays=())
+            and self.start_delay_keys() == other.start_delay_keys()
+        )
+
+    def start_delay_keys(self) -> list[tuple[str, str]]:
+        """着工遅れの、日数を除いた中身(並びに依らない)。"""
+        return sorted((d.kind.value, d.task) for d in self.start_delays)
 
 
 @dataclass

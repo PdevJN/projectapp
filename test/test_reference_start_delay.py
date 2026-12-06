@@ -86,6 +86,41 @@ def test_same_days_keep_the_task_order() -> None:
     assert names == ["b", "a"]
 
 
+def test_same_as_ignores_growing_days() -> None:
+    """続いている間は日数が毎日増える。日数だけの違いで「古い」にしない。"""
+    yesterday = ReferenceValue(
+        start_delays=(
+            RefStartDelay(DelayKind.STOP, 18, "移行"),
+            RefStartDelay(DelayKind.UNSTARTED, 15, "設計"),
+        )
+    )
+    today = ReferenceValue(
+        start_delays=(
+            RefStartDelay(DelayKind.STOP, 19, "移行"),
+            RefStartDelay(DelayKind.UNSTARTED, 16, "設計"),
+        )
+    )
+    assert yesterday.same_as(today)
+
+
+def test_same_as_sees_a_changed_kind_or_task() -> None:
+    value = ReferenceValue(start_delays=(RefStartDelay(DelayKind.STOP, 2, "移行"),))
+    unstarted = ReferenceValue(
+        start_delays=(RefStartDelay(DelayKind.UNSTARTED, 2, "移行"),)
+    )
+    other = ReferenceValue(start_delays=(RefStartDelay(DelayKind.STOP, 2, "設計"),))
+    assert not value.same_as(unstarted)
+    assert not value.same_as(other)
+
+
+def test_the_referenced_project_grows_a_day_and_stays_the_same() -> None:
+    project = Project("基盤", tasks=[paused(), unstarted()])
+    first = compute_reference(project, {}, NOW)
+    next_day = compute_reference(project, {}, datetime(2026, 10, 9, 10))
+    assert first.start_delays != next_day.start_delays
+    assert first.same_as(next_day)
+
+
 def test_same_as_compares_the_start_delays() -> None:
     value = ReferenceValue(start_delays=(RefStartDelay(DelayKind.STOP, 2, "移行"),))
     assert not value.same_as(ReferenceValue())

@@ -4094,12 +4094,15 @@ class GanttChart:
     def reference_start_delays(
         self, value: ReferenceValue
     ) -> tuple[RefStartDelay, ...]:
-        """参照行に出す、参照先の着工遅れ(要望 167)。参照元の表示がオフ・帯だけ・プレビューなら空。"""
-        if (
-            not self.project.start_delay_enabled
-            or self.project.start_delay_style is StartDelayStyle.BAND
-            or self.options.read_only
-        ):
+        """参照行のチップに出す、参照先の着工遅れ(要望 167)。参照元の表示がオフ・帯だけ・プレビューなら空。"""
+        if self.project.start_delay_style is StartDelayStyle.BAND:
+            return ()
+        return self.reference_tip_delays(value)
+
+    def reference_tip_delays(self, value: ReferenceValue) -> tuple[RefStartDelay, ...]:
+        """参照行の帯のホバーに数える、参照先の着工遅れ。参照行には帯がないので、帯だけでも出す。
+        参照元の表示がオフ・プレビューなら空。"""
+        if not self.project.start_delay_enabled or self.options.read_only:
             return ()
         return value.start_delays
 
@@ -4156,7 +4159,7 @@ class GanttChart:
             lines.append(f"実績 {short_date(value.actual_start.date())}〜{tail}")
         lines.append(f"遅れ {value.delayed} 件")
         lines.append(f"警告 {value.warned} 件")
-        if delays := self.reference_start_delays(value):
+        if delays := self.reference_tip_delays(value):
             lines.append(f"着工遅れ {len(delays)} 件")
         lines.append(
             f"ピーク負荷 {round(value.peak_load * 100)}%({value.peak_member})"
