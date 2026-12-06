@@ -1,11 +1,14 @@
 import json
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
 
 from projectapp.models import (
     FORMAT_VERSION,
+    DelayKind,
     OverloadSpan,
+    RefStartDelay,
     Project,
     ReferenceMode,
     ReferenceValue,
@@ -41,7 +44,7 @@ def reference_task(**kwargs: object) -> Task:
 
 
 def test_format_version_is_12() -> None:
-    assert FORMAT_VERSION == 25
+    assert FORMAT_VERSION == 26
 
 
 def test_a_reference_task_round_trips_with_its_snapshot() -> None:
@@ -143,3 +146,63 @@ def test_a_snapshot_without_warned_is_read_as_zero_and_a_bad_one_is_rejected() -
         snapshot["warned"] = bad
         with pytest.raises(ValueError, match="警告の件数"):
             parse_project(json.dumps(data), "p")
+
+
+DELAYS = (
+    RefStartDelay(DelayKind.UNSTARTED, 5, "設計レビュー"),
+    RefStartDelay(DelayKind.STOP, 2, "移行"),
+)
+
+
+def snapshot_raw() -> dict:
+    project = Project(
+        "p",
+        reference_mode=ReferenceMode.SNAPSHOT,
+        tasks=[reference_task(ref_snapshot=replace(VALUE, start_delays=DELAYS))],
+    )
+    return json.loads(dumps_project(project))
+
+
+def test_the_start_delays_round_trip() -> None:
+    raw = snapshot_raw()
+    assert raw["version"] == 26
+    assert raw["tasks"][0]["ref_snapshot"]["start_delays"] == [
+        {"kind": "unstarted", "days": 5, "task": "設計レビュー"},
+        {"kind": "stop", "days": 2, "task": "移行"},
+    ]
+    loaded = parse_project(json.dumps(raw), "p")
+    assert loaded.tasks[0].ref_snapshot.start_delays == DELAYS  # type: ignore[union-attr]
+
+
+def test_an_old_snapshot_reads_without_start_delays() -> None:
+    for missing in ("delete", None):
+        raw = snapshot_raw()
+        raw["version"] = 25
+        snapshot = raw["tasks"][0]["ref_snapshot"]
+        if missing == "delete":
+            del snapshot["start_delays"]
+        else:
+            snapshot["start_delays"] = None
+        loaded = parse_project(json.dumps(raw), "p")
+        assert loaded.tasks[0].ref_snapshot.start_delays == ()  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "x",
+        [{"kind": "start", "days": 1, "task": "a"}],
+        [{"kind": "late", "days": 1, "task": "a"}],
+        [{"kind": "stop", "days": 0, "task": "a"}],
+        [{"kind": "stop", "days": True, "task": "a"}],
+        [{"kind": "stop", "days": 1.5, "task": "a"}],
+        [{"kind": "stop", "days": 1, "task": 3}],
+        [{"kind": "stop", "days": 1}],
+        ["stop"],
+    ],
+)
+def test_a_broken_start_delay_is_rejected(bad: object) -> None:
+    raw = snapshot_raw()
+    raw["tasks"][0]["ref_snapshot"]["start_delays"] = bad
+    with pytest.raises(ValueError, match="着工遅れ"):
+        parse_project(json.dumps(raw), "p")

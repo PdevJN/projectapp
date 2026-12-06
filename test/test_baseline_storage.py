@@ -31,7 +31,7 @@ def sample() -> Project:
 
 
 def test_the_format_version_is_25() -> None:
-    assert FORMAT_VERSION == 25
+    assert FORMAT_VERSION == 26
 
 
 def test_roundtrip(tmp_path: Path) -> None:

@@ -41,6 +41,8 @@ from projectapp.models import (
     ReferenceMode,
     ReferenceValue,
     FORMAT_VERSION,
+    DelayKind,
+    RefStartDelay,
     DEFAULT_START_DELAY_COLOR,
     MAX_START_DELAY_GRACE,
     StartDelayStyle,
@@ -1044,6 +1046,32 @@ def _baseline(value: Any, ids: Collection[str]) -> Baseline | None:
     return prune(Baseline(taken_at, spans), ids)
 
 
+REF_DELAY_KINDS = {DelayKind.UNSTARTED.value, DelayKind.STOP.value}
+
+
+def _ref_start_delays(raw: Any) -> tuple[RefStartDelay, ...]:
+    """スナップショットの着工遅れ(要望 167)。null・キーなし(version 25 以前)は空。形が崩れていれば ValueError。"""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError("スナップショットの着工遅れが正しくありません")
+    found: list[RefStartDelay] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("スナップショットの着工遅れが正しくありません")
+        kind, days, task = item.get("kind"), item.get("days"), item.get("task")
+        if (
+            kind not in REF_DELAY_KINDS
+            or isinstance(days, bool)
+            or not isinstance(days, int)
+            or days < 1
+            or not isinstance(task, str)
+        ):
+            raise ValueError(f"スナップショットの着工遅れが正しくありません: {item!r}")
+        found.append(RefStartDelay(DelayKind(kind), days, task))
+    return tuple(found)
+
+
 def _reference_value(raw: Any) -> ReferenceValue | None:
     """保存したスナップショットを読む。null・キーなしは None。形が崩れていれば ValueError。"""
     if raw is None:
@@ -1092,6 +1120,7 @@ def _reference_value(raw: Any) -> ReferenceValue | None:
             peak_load=float(peak),
             peak_member=str(raw.get("peak_member") or ""),
             overloads=overloads,
+            start_delays=_ref_start_delays(raw.get("start_delays")),
             taken_at=_optional_moment(raw.get("taken_at"), "取得日時"),
         )
     except (KeyError, TypeError) as exc:

@@ -127,7 +127,7 @@ def test_a_required_policy_has_no_hints() -> None:
 
 def test_the_option_defaults_to_optional_and_the_version_is_current() -> None:
     assert Project("p").actual_time_optional is True
-    assert FORMAT_VERSION == 25
+    assert FORMAT_VERSION == 26
 
 
 def test_the_option_is_saved_and_read_back() -> None:
