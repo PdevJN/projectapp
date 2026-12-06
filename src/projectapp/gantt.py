@@ -1822,8 +1822,11 @@ class GanttChart:
         end = self.schedule.bar_end(task)
         if not baseline.differs(span, self.schedule.start(task), end):
             return
-        placed = bar_span(span.start, span.end, columns)
-        if placed is None or not self.bar_visible(span.start, span.end, columns):
+        drawn_end = (
+            self.through_next_working_day(span.end) if task.daily_crew else span.end
+        )  # 今の棒と同じく、日ごとの担当のタスクは休み明けまで伸ばして描く(表示だけ)
+        placed = bar_span(span.start, drawn_end, columns)
+        if placed is None or not self.bar_visible(span.start, drawn_end, columns):
             return
         left, length = placed
         ui.element("div").style(
