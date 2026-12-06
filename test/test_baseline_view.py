@@ -230,6 +230,7 @@ def ending_on_saturday() -> Project:
         planned_end=datetime(2026, 10, 10, 12),
         planned_end_manual=True,
         assignees=[Assignee("田中")],
+        weekly_crew=[[Assignee("田中")]],
         daily_crew={0: [[Assignee("田中")]] * 7},
     )
     project = Project(
