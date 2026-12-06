@@ -1,0 +1,204 @@
+{
+  "version": 26,
+  "name": "ベースラインの見送り確認",
+  "base_date": "2026-12-07",
+  "daily_hours": 6.5,
+  "work_start": "09:00:00",
+  "members": [
+    {
+      "name": "田中",
+      "ratio": 1.0,
+      "levels": {},
+      "id": "a9aad163",
+      "icon": "",
+      "work_days": [],
+      "ratio_unclamped": false,
+      "teams": [],
+      "warning_limit": null
+    }
+  ],
+  "sections": [
+    {
+      "name": "確認",
+      "tasks": [
+        {
+          "name": "日ごとの担当・完了は土曜(元の棒も月曜まで)",
+          "id": "7ccfe561",
+          "planned_start": "2026-12-07T09:00:00",
+          "effort_hours": 0.0,
+          "priority": "中",
+          "status": "未着手",
+          "color": "#4c8bf5",
+          "assignees": [
+            {
+              "member": "a9aad163",
+              "allocation": 1.0
+            }
+          ],
+          "predecessors": [],
+          "deadline": null,
+          "planned_end": "2026-12-12T12:00:00",
+          "planned_end_manual": true,
+          "actuals": [],
+          "category_id": null,
+          "kind": "通常",
+          "urls": [],
+          "progress": null,
+          "children": [],
+          "parameters": [],
+          "ref_project": "",
+          "ref_snapshot": null,
+          "weekly_crew": [
+            [
+              {
+                "member": "a9aad163",
+                "allocation": 1.0
+              }
+            ]
+          ],
+          "daily_crew": {
+            "0": [
+              [
+                {
+                  "member": "a9aad163",
+                  "allocation": 1.0
+                }
+              ],
+              [
+                {
+                  "member": "a9aad163",
+                  "allocation": 1.0
+                }
+              ],
+              [
+                {
+                  "member": "a9aad163",
+                  "allocation": 1.0
+                }
+              ],
+              [
+                {
+                  "member": "a9aad163",
+                  "allocation": 1.0
+                }
+              ],
+              [
+                {
+                  "member": "a9aad163",
+                  "allocation": 1.0
+                }
+              ],
+              [
+                {
+                  "member": "a9aad163",
+                  "allocation": 1.0
+                }
+              ],
+              [
+                {
+                  "member": "a9aad163",
+                  "allocation": 1.0
+                }
+              ]
+            ]
+          },
+          "extra_efforts": []
+        },
+        {
+          "name": "開始が決まらない(元の棒だけ)",
+          "id": "20b1d682",
+          "planned_start": null,
+          "effort_hours": 0.0,
+          "priority": "中",
+          "status": "未着手",
+          "color": "#4c8bf5",
+          "assignees": [],
+          "predecessors": [],
+          "deadline": null,
+          "planned_end": null,
+          "planned_end_manual": false,
+          "actuals": [],
+          "category_id": null,
+          "kind": "通常",
+          "urls": [],
+          "progress": null,
+          "children": [],
+          "parameters": [],
+          "ref_project": "",
+          "ref_snapshot": null,
+          "weekly_crew": [],
+          "daily_crew": {},
+          "extra_efforts": []
+        },
+        {
+          "name": "1 日遅れた通常のタスク",
+          "id": "5b4e59ba",
+          "planned_start": "2026-12-08T09:00:00",
+          "effort_hours": 24.0,
+          "priority": "中",
+          "status": "未着手",
+          "color": "#4c8bf5",
+          "assignees": [
+            {
+              "member": "a9aad163",
+              "allocation": 1.0
+            }
+          ],
+          "predecessors": [],
+          "deadline": null,
+          "planned_end": null,
+          "planned_end_manual": false,
+          "actuals": [],
+          "category_id": null,
+          "kind": "通常",
+          "urls": [],
+          "progress": null,
+          "children": [],
+          "parameters": [],
+          "ref_project": "",
+          "ref_snapshot": null,
+          "weekly_crew": [],
+          "daily_crew": {},
+          "extra_efforts": []
+        }
+      ],
+      "sections": [],
+      "id": "542fd01e"
+    }
+  ],
+  "tasks": [],
+  "actual_mode": "simple",
+  "url_templates": [],
+  "parameters": [],
+  "categories": [],
+  "events": [],
+  "teams": [],
+  "reference_mode": "live",
+  "plantuml_overload_notice": true,
+  "actual_time_optional": true,
+  "start_delay_enabled": true,
+  "start_delay_style": "both",
+  "start_delay_grace": 0,
+  "start_delay_color": "#7e57c2",
+  "ratio_limit_upper": null,
+  "ratio_limit_lower": null,
+  "history": [],
+  "history_since": null,
+  "baseline": {
+    "taken_at": "2026-12-06T10:00:00",
+    "spans": {
+      "7ccfe561": {
+        "start": "2026-12-08T09:00:00",
+        "end": "2026-12-12T12:00:00"
+      },
+      "20b1d682": {
+        "start": "2026-12-07T09:00:00",
+        "end": "2026-12-08T18:00:00"
+      },
+      "5b4e59ba": {
+        "start": "2026-12-07T09:00:00",
+        "end": "2026-12-09T18:00:00"
+      }
+    }
+  }
+}

@@ -1012,6 +1012,9 @@ class MainView:
                 Schedule(self.project, self.holidays, self.reference_values()),
                 clock.now(),
             )
+            self.gantt.show_baseline = (
+                True  # 取った棒がすぐ見えるように、隠していても出す
+            )
             self.after_edit()
             ui.notify(
                 f"ベースラインを保存しました({len(self.project.baseline.spans)} 件)"
@@ -1157,6 +1160,9 @@ class MainView:
             None
         )  # 表示期間も、別のプロジェクトでは古い期間が何も映さないことがあるので自動に戻す
         self.reset_history()
+        self.gantt.show_baseline = (
+            True  # 元の計画の棒のトグルも保存しない。別のプロジェクトはオンから始める
+        )
         self.gantt.set_project(self.project)
         self.gantt.reset_filter()
         self.gantt.scroll_on_open()  # 別のプロジェクトは、先頭に戻してから今日の位置へ(編集後の再描画では動かさない)
