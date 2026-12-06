@@ -10,6 +10,7 @@ from projectapp.events import effective_holidays
 from projectapp.models import (
     OverloadSpan,
     Project,
+    RefStartDelay,
     ReferenceMode,
     ReferenceValue,
     Status,
@@ -17,6 +18,7 @@ from projectapp.models import (
     TaskKind,
 )
 from projectapp.pace import warning_pace
+from projectapp.start_delay import start_delays
 from projectapp.storage import file_digest, load_project
 from projectapp.timeline import Schedule, is_overdue, overallocations
 
@@ -59,6 +61,20 @@ def compute_reference(
         if task.status is not Status.DONE
         and is_overdue(task, project, holidays, now, schedule)
     )
+    delays = (
+        sorted(
+            (
+                RefStartDelay(delay.kind, delay.days, task.name)
+                for task in tasks
+                if task.kind is TaskKind.NORMAL and task.status is not Status.DONE
+                for delay in start_delays(task, project, holidays, schedule, now)
+                if delay.ongoing
+            ),
+            key=lambda d: -d.days,
+        )
+        if project.start_delay_enabled
+        else []
+    )  # ダッシュボードの`_start_delay_rows`と同じ数え方(要望 167)
     overloads = tuple(
         OverloadSpan(o.member, o.start, o.end, o.total)
         for o in overallocations(project, holidays, tasks)
@@ -76,6 +92,7 @@ def compute_reference(
         peak_load=peak.total if peak else 0.0,
         peak_member=peak.member if peak else "",
         overloads=overloads,
+        start_delays=tuple(delays),
     )
 
 

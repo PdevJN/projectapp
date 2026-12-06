@@ -36,7 +36,7 @@ def test_the_defaults_show_everything_with_no_grace() -> None:
 
 
 def test_the_format_version_is_current() -> None:
-    assert FORMAT_VERSION == 25
+    assert FORMAT_VERSION == 26
 
 
 def test_the_settings_round_trip() -> None:

@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from projectapp import clock
 
-FORMAT_VERSION = 25  # プロジェクトファイルの形式のバージョン。キーのない古いファイルは 1 として読む(2: メンバーとセクションの id、担当者はメンバー id で指す。3: カテゴリ、タスクは category_id で指す。4: イベント。5: タスクの進捗度。6: まとめ〔種別と子の id〕。7: メンバーのアイコン。8: 稼働日の上書き。9: タスクのパラメータ。10: タスクの週ごとの担当〔weekly_crew〕。11: プロジェクト参照〔reference_mode・ref_project・ref_snapshot〕。12: PlantUML の通知の設定〔plantuml_overload_notice〕。13: 相対比率の上限・下限〔ratio_limit_upper・ratio_limit_lower〕。14: 稼働日のメモ〔work_days[].note〕。15: イベントの休み〔events[].closed〕。16: メンバーの丸め対象外〔members[].ratio_unclamped〕。17: チーム〔teams・members[].teams〕。18: イベントの色に #rrggbb を許す)。19: メンバーの警告の件数の閾値 warning_limit、20: タスクの追加工数 extra_efforts、21: 変更履歴 history・history_since、22: 日ごとの担当 daily_crew、23: 実績の時刻の省略 actual_time_optional、24: 着工遅れの設定 start_delay_enabled・start_delay_style・start_delay_grace・start_delay_color、25: ベースライン baseline
+FORMAT_VERSION = 26  # プロジェクトファイルの形式のバージョン。キーのない古いファイルは 1 として読む(2: メンバーとセクションの id、担当者はメンバー id で指す。3: カテゴリ、タスクは category_id で指す。4: イベント。5: タスクの進捗度。6: まとめ〔種別と子の id〕。7: メンバーのアイコン。8: 稼働日の上書き。9: タスクのパラメータ。10: タスクの週ごとの担当〔weekly_crew〕。11: プロジェクト参照〔reference_mode・ref_project・ref_snapshot〕。12: PlantUML の通知の設定〔plantuml_overload_notice〕。13: 相対比率の上限・下限〔ratio_limit_upper・ratio_limit_lower〕。14: 稼働日のメモ〔work_days[].note〕。15: イベントの休み〔events[].closed〕。16: メンバーの丸め対象外〔members[].ratio_unclamped〕。17: チーム〔teams・members[].teams〕。18: イベントの色に #rrggbb を許す)。19: メンバーの警告の件数の閾値 warning_limit、20: タスクの追加工数 extra_efforts、21: 変更履歴 history・history_since、22: 日ごとの担当 daily_crew、23: 実績の時刻の省略 actual_time_optional、24: 着工遅れの設定 start_delay_enabled・start_delay_style・start_delay_grace・start_delay_color、25: ベースライン baseline、26: スナップショットの着工遅れ ref_snapshot.start_delays
 DEFAULT_DAILY_HOURS = 6.5
 DEFAULT_WORK_START = time(9, 0)
 DEFAULT_COLOR = "#4c8bf5"
@@ -293,6 +293,23 @@ class OverloadSpan:
     total: float
 
 
+class DelayKind(StrEnum):
+    """着工遅れ・停止の種類(要望 161)。判定は`start_delay.py`。"""
+
+    START = "start"  # 着手済みで、開始が予定より遅れた
+    UNSTARTED = "unstarted"  # 開始予定を過ぎても着手していない
+    STOP = "stop"  # 実績の区間の間に、作業のなかった稼働日がある・一時停止のまま
+
+
+@dataclass(frozen=True)
+class RefStartDelay:
+    """参照先で今も続いている着工遅れ 1 件(要望 167)。スナップショットにも保存する。"""
+
+    kind: DelayKind  # UNSTARTED か STOP(続いている着工遅れは、この 2 つだけ)
+    days: int  # 稼働日数
+    task: str  # 参照先のタスク名
+
+
 @dataclass(frozen=True)
 class ReferenceValue:
     """参照先のプロジェクト全体の値(細かなタスクは持たない)。スナップショットは、これと取得日時を保存する。"""
@@ -311,10 +328,22 @@ class ReferenceValue:
     overloads: tuple[OverloadSpan, ...] = ()
     taken_at: datetime | None = None  # スナップショットを取った日時(保存した値だけ)
     warned: int = 0  # 警告(完了予定を過ぎる見込み)のタスク数。参照先自身の設定で数える
+    start_delays: tuple[
+        RefStartDelay, ...
+    ] = ()  # 参照先で今も続いている着工遅れ。日数の多い順。参照先自身の設定で判定する(要望 167)
 
     def same_as(self, other: "ReferenceValue") -> bool:
-        """取得日時を除いて同じ値か(スナップショットが古いかの判定)。"""
-        return replace(self, taken_at=None) == replace(other, taken_at=None)
+        """取得日時を除いて同じ値か(スナップショットが古いかの判定)。
+        着工遅れは種類とタスク名だけを比べる(続いている間は日数が毎日増えるため。要望 167)。"""
+        return (
+            replace(self, taken_at=None, start_delays=())
+            == replace(other, taken_at=None, start_delays=())
+            and self.start_delay_keys() == other.start_delay_keys()
+        )
+
+    def start_delay_keys(self) -> list[tuple[str, str]]:
+        """着工遅れの、日数を除いた中身(並びに依らない)。"""
+        return sorted((d.kind.value, d.task) for d in self.start_delays)
 
 
 @dataclass
