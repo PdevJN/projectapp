@@ -26,6 +26,8 @@
 - スナップショットの`start_delays`が`null` → 空として読む(古いファイル・手で消したファイル)。Task 2 のテストで確かめる
 - 参照先の着工遅れが 10 件ちょうど → `ほか`の行を出さない。11 件で`ほか 1 件`。Task 3 のテストで確かめる
 - 参照元が`チップだけ`の設定 → 出す(`帯だけ`だけが出さない)。Task 3 のテストで確かめる
+- 参照先が見つからない(`ref.value is None`) → 着工遅れのチップは出さず、落ちない。Task 3 のテストで確かめる
+- 名前欄の警告(`show_alerts`)がオフ → 着工遅れのチップは出る(`show_alerts`に連動させない)。Task 3 のテストで確かめる
 - スナップショットの方式で、保存した値に着工遅れがあり今の参照先にない → 保存した値のチップを出し、`古い`の印が付く(`same_as`)。Task 1 のテストで`same_as`を確かめる
 
 ---
@@ -39,6 +41,7 @@
 - Test: `test/test_reference_start_delay.py`(新規)
 
 **Interfaces:**
+- Consumes: なし(`start_delay.start_delays(task, project, holidays, schedule, now) -> list[StartDelay]`は既存)
 - Produces:
   - `projectapp.models.DelayKind`(`StrEnum`。`START = "start"`・`UNSTARTED = "unstarted"`・`STOP = "stop"`)。`projectapp.start_delay.DelayKind`としても import できる(同じ物)
   - `projectapp.models.RefStartDelay`(`@dataclass(frozen=True)`。`kind: DelayKind`・`days: int`・`task: str`)
@@ -227,6 +230,7 @@ git commit -m "feat: 参照値に参照先の今も続く着工遅れを持た�
 **Files:**
 - Modify: `src/projectapp/models.py:13`(`FORMAT_VERSION = 26`と、コメントの末尾に`、26: スナップショットの着工遅れ ref_snapshot.start_delays`)
 - Modify: `src/projectapp/storage.py:1047-1100`(`_reference_value`)
+- Modify: `.claude/spec/project-files.md`・`.claude/spec/implementation.md:11`・`CLAUDE.md`(版数 26 とスナップショットの`start_delays`。Step 6)
 - Modify: 版数のテスト 9 か所(`test/test_reference_storage.py:44`・`test/test_summary.py:113`・`test/test_actual_time.py:130`・`test/test_storage.py:1582,1667,2373,2431`・`test/test_baseline_storage.py:34`・`test/test_start_delay_settings.py:39`)
 - Test: `test/test_reference_storage.py`(追記)
 
@@ -349,12 +353,16 @@ Expected: すべて`26`
 - [ ] **Step 5: 通ることを確かめる**
 
 Run: `uv run pytest test/test_reference_storage.py test/test_storage.py test/test_summary.py test/test_actual_time.py test/test_baseline_storage.py test/test_start_delay_settings.py test/test_merge.py test/test_settings_io.py -q`
-Expected: PASS(`test_settings_io.py`がなければ外す)
+Expected: PASS
 
-- [ ] **Step 6: コミット**
+- [ ] **Step 6: 仕様と文書に版数 26 を反映する**
+
+`grep -n "ref_snapshot\|スナップショット" .claude/spec/project-files.md`で項を探し、その末尾に`version 26 で着工遅れ(start_delays。kind は unstarted/stop・days は 1 以上・task は名前。キーなし・null は空。不正なら拒否)を足した`を足す。`.claude/spec/implementation.md:11`と`CLAUDE.md`の`現在 25`を`現在 26`にし、`implementation.md`には`26 でスナップショットの start_delays〔参照先の着工遅れ。要望 167〕を、`を足す。
+
+- [ ] **Step 7: コミット**
 
 ```bash
-git add src/projectapp/models.py src/projectapp/storage.py test
+git add src/projectapp/models.py src/projectapp/storage.py test .claude/spec CLAUDE.md
 git commit -m "feat: スナップショットに参照先の着工遅れを保存する(version 26。要望 167)"
 ```
 
@@ -365,6 +373,7 @@ git commit -m "feat: スナップショットに参照先の着工遅れを保�
 **Files:**
 - Modify: `src/projectapp/start_delay.py`(`reference_delay_tip`を足す)
 - Modify: `src/projectapp/gantt.py:4087-4160`(`reference_chips`・`reference_text`、`reference_start_delays`を足す)
+- Modify: `.claude/spec/gantt.md`(着工遅れの段落の末尾に、参照行のチップの一文。Step 9)
 - Test: `test/test_reference_start_delay.py`(純粋関数を追記)・`test/test_reference_start_delay_view.py`(新規)
 
 **Interfaces:**
@@ -579,6 +588,33 @@ async def test_hidden_in_the_preview(user: User) -> None:
     await user.should_not_see(marker=MARK)
 
 
+async def test_missing_reference_has_no_chip(user: User) -> None:
+    ref = Task("基盤開発", id="ref", kind=TaskKind.REFERENCE, ref_project="基盤")
+    project = Project("p", base_date=date(2026, 10, 1), tasks=[ref])
+    refs = {"ref": Reference(None, "見つかりません")}
+
+    @ui.page("/")
+    def index() -> None:
+        GanttChart(
+            project,
+            {},
+            Recorder().actions,
+            now=lambda: datetime(2026, 10, 8),
+            references=lambda: refs,
+        ).build()
+
+    await user.open("/")
+    await user.should_see("(参照先が見つかりません)")
+    await user.should_not_see(marker=MARK)
+
+
+async def test_shown_even_when_alerts_are_off(user: User) -> None:
+    mount(VALUE, options=ViewOptions(show_alerts=False))
+    await user.open("/")
+    await user.should_see(marker=MARK)
+    await user.should_not_see(marker="ref-warning-top-0")
+
+
 async def test_the_band_tip_has_a_count_line(user: User) -> None:
     mount(VALUE)
     await user.open("/")
@@ -632,26 +668,7 @@ import: models から`RefStartDelay`、`projectapp.start_delay`の import に`re
 Run: `uv run pytest test/test_reference_start_delay_view.py test/test_reference_start_delay.py test/test_start_delay_view.py -q && uv run pytest test/test_gantt.py -q -k reference`
 Expected: PASS
 
-- [ ] **Step 9: コミット**
-
-```bash
-git add src/projectapp/start_delay.py src/projectapp/gantt.py test/test_reference_start_delay.py test/test_reference_start_delay_view.py
-git commit -m "feat: 参照行に参照先の着工遅れのチップを出す(要望 167)"
-```
-
----
-
-### Task 4: 仕様と文書を反映し、確かめる
-
-**Files:**
-- Modify: `.claude/spec/gantt.md`(着工遅れの段落の末尾に、参照行のチップの一文)
-- Modify: `.claude/spec/project-files.md`(スナップショットの項に`start_delays`)
-- Modify: `.claude/spec/implementation.md:11`(`現在 26。26 でスナップショットの start_delays〔参照先の着工遅れ。要望 167〕を、`)
-- Modify: `CLAUDE.md`(`version`(現在 26))
-- Modify: `docs/requests.md`(要望 167 の`### 状態`を`実装済み(PR #未定)。設計は docs/superpowers/specs/2026-12-04-reference-start-delay-design.md`)
-- Modify: `docs/request-history.md`(要望 167 の行を、既存の行の形に合わせて足す)
-
-- [ ] **Step 1: `gantt.md`に追記**
+- [ ] **Step 9: `gantt.md`に追記**
 
 着工遅れの段落(`- 着工遅れ・停止(要望 161): ...`)の末尾に:
 
@@ -659,22 +676,37 @@ git commit -m "feat: 参照行に参照先の着工遅れのチップを出す(�
 参照行(要望 167): 名前欄に`着工遅れ n件`のチップ(参照先で今も続いている未着手・停止の件数。参照先自身の設定で判定し、参照先の表示がオフなら 0。色は参照元の設定の色)を出し、ホバーに内訳`未着手 2・停止 1`と 1 件 1 行の`未着手 +5日 設計レビュー`(10 件まで。超えた分は`ほか n 件`)を出す。帯は出さない。参照元の表示がオフ・`帯だけ`・プレビュー・0 件では出さない。参照行の帯のホバーにも`着工遅れ n 件`の行を足す。スナップショットの方式では、撮った時点の値を出す
 ```
 
-- [ ] **Step 2: `project-files.md`・`implementation.md`・`CLAUDE.md`を直す**
+- [ ] **Step 10: コミット**
 
-`grep -n "ref_snapshot\|スナップショット" .claude/spec/project-files.md`で項を探し、その末尾に`version 26 で着工遅れ(start_delays。kind は unstarted/stop・days は 1 以上・task は名前。キーなし・null は空。不正なら拒否)を足した`を足す。`implementation.md`と`CLAUDE.md`の`現在 25`を`現在 26`にし、`implementation.md`には上の 26 の説明を先頭に足す。
+```bash
+git add src/projectapp/start_delay.py src/projectapp/gantt.py .claude/spec/gantt.md test/test_reference_start_delay.py test/test_reference_start_delay_view.py
+git commit -m "feat: 参照行に参照先の着工遅れのチップを出す(要望 167)"
+```
 
-- [ ] **Step 3: 要望の状態と実績を直す**
+---
+
+### Task 4: 要望の状態を直し、全体を確かめる
+
+**Files:**
+- Modify: `docs/requests.md`(要望 167 の`### 状態`を`実装済み(PR #未定)。設計は docs/superpowers/specs/2026-12-04-reference-start-delay-design.md`)
+- Modify: `docs/request-history.md`(要望 167 の行を、既存の行の形に合わせて足す)
+
+**Interfaces:**
+- Consumes: なし
+- Produces: なし
+
+- [ ] **Step 1: 要望の状態と実績を直す**
 
 `docs/requests.md`の要望 167 の`未着手。`を`実装済み。設計は docs/superpowers/specs/2026-12-04-reference-start-delay-design.md`に、`docs/request-history.md`に既存の行の形で要望 167 を足す(`grep -n "164" docs/request-history.md`で形を見る)。
 
-- [ ] **Step 4: 確かめる**
+- [ ] **Step 2: 確かめる**
 
 Run: `uv run pytest -m smoke -q`(失敗したときだけ`uv run pytest -n auto -q`)→ `uvx ruff check` → `uvx ruff format src test` → `uvx ty check src`
 Expected: smoke PASS・ruff の指摘なし・ty は既存の 9 件だけ
 
-- [ ] **Step 5: コミット**
+- [ ] **Step 3: コミット**
 
 ```bash
-git add .claude/spec CLAUDE.md docs/requests.md docs/request-history.md src test
-git commit -m "docs: 参照行の着工遅れのチップ(要望 167)を仕様に反映する"
+git add docs/requests.md docs/request-history.md src test
+git commit -m "docs: 要望 167 の状態を実装済みにする"
 ```
