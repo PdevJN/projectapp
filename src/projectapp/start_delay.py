@@ -5,11 +5,18 @@
 (土日・祝日・休みのイベント)で数える(要望 162)。結果は保存せず、表示のたびに算出する。
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from projectapp.models import DelayKind, Project, Status, Task, TaskKind
+from projectapp.models import (
+    DelayKind,
+    Project,
+    RefStartDelay,
+    Status,
+    Task,
+    TaskKind,
+)
 from projectapp.timeline import Schedule, crew_on, effective_start, is_workday
 from projectapp.workdays import work_day_map
 
@@ -164,3 +171,23 @@ def chip_texts(delays: list[StartDelay]) -> list[tuple[DelayKind, str, str]]:
             (DelayKind.STOP, f"停止 +{sum(s.days for s in stops)}日", "\n".join(lines))
         )
     return chips
+
+
+REFERENCE_TIP_ROWS = 10  # 参照行のホバーに 1 件ずつ出す数。超えた分は「ほか n 件」
+DELAY_LABELS = {DelayKind.UNSTARTED: "未着手", DelayKind.STOP: "停止"}
+
+
+def reference_delay_tip(delays: Sequence[RefStartDelay]) -> str:
+    """参照行の`着工遅れ n件`のホバー(要望 167)。内訳(0 の種類は書かない)、続けて 1 件 1 行。"""
+    breakdown = "・".join(
+        f"{label} {count}"
+        for kind, label in DELAY_LABELS.items()
+        if (count := sum(1 for d in delays if d.kind is kind))
+    )
+    lines = [breakdown] + [
+        f"{DELAY_LABELS.get(d.kind, d.kind.value)} +{d.days}日 {d.task}"
+        for d in delays[:REFERENCE_TIP_ROWS]
+    ]
+    if len(delays) > REFERENCE_TIP_ROWS:
+        lines.append(f"ほか {len(delays) - REFERENCE_TIP_ROWS} 件")
+    return "\n".join(lines)

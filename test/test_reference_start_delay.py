@@ -13,6 +13,7 @@ from projectapp.models import (
     Task,
 )
 from projectapp.reference import compute_reference
+from projectapp.start_delay import REFERENCE_TIP_ROWS, reference_delay_tip
 from projectapp.start_delay import DelayKind as ReExported
 
 NOW = datetime(2026, 10, 8, 10)  # 木曜
@@ -89,3 +90,36 @@ def test_same_as_compares_the_start_delays() -> None:
     value = ReferenceValue(start_delays=(RefStartDelay(DelayKind.STOP, 2, "移行"),))
     assert not value.same_as(ReferenceValue())
     assert value.same_as(replace(value, taken_at=NOW))
+
+
+def test_the_tip_has_the_breakdown_then_one_line_each() -> None:
+    tip = reference_delay_tip(
+        [
+            RefStartDelay(DelayKind.UNSTARTED, 5, "設計レビュー"),
+            RefStartDelay(DelayKind.STOP, 4, "移行"),
+            RefStartDelay(DelayKind.UNSTARTED, 2, "API 実装"),
+        ]
+    )
+    assert tip.split("\n") == [
+        "未着手 2・停止 1",
+        "未着手 +5日 設計レビュー",
+        "停止 +4日 移行",
+        "未着手 +2日 API 実装",
+    ]
+
+
+def test_a_kind_with_none_is_left_out_of_the_breakdown() -> None:
+    tip = reference_delay_tip([RefStartDelay(DelayKind.STOP, 1, "a")])
+    assert tip.split("\n")[0] == "停止 1"
+
+
+def test_more_than_ten_are_folded() -> None:
+    delays = [
+        RefStartDelay(DelayKind.UNSTARTED, 1, f"t{n}")
+        for n in range(REFERENCE_TIP_ROWS + 1)
+    ]
+    lines = reference_delay_tip(delays).split("\n")
+    assert len(lines) == 1 + REFERENCE_TIP_ROWS + 1
+    assert lines[-1] == "ほか 1 件"
+    ten = reference_delay_tip(delays[:REFERENCE_TIP_ROWS]).split("\n")
+    assert "ほか" not in ten[-1]

@@ -98,6 +98,7 @@ from projectapp.models import (
     Priority,
     Project,
     ReferenceMode,
+    RefStartDelay,
     ReferenceValue,
     Section,
     SectionPath,
@@ -112,7 +113,13 @@ from projectapp.scope import read_scope, scope_options, scope_value
 from projectapp.teams import team_scope, teams_with_members
 from projectapp.selection import CheckState, check_state, task_ids_of, toggled
 from projectapp.urls import resolve
-from projectapp.start_delay import DelayKind, StartDelay, chip_texts, start_delays
+from projectapp.start_delay import (
+    DelayKind,
+    StartDelay,
+    chip_texts,
+    reference_delay_tip,
+    start_delays,
+)
 from projectapp.summary import children_of, parent_map, summary_progress, summary_status
 from projectapp.workdays import work_day_map
 from projectapp.timeline import (
@@ -4084,6 +4091,18 @@ class GanttChart:
             " / ".join(lines[i : i + per_line]) for i in range(0, len(lines), per_line)
         )
 
+    def reference_start_delays(
+        self, value: ReferenceValue
+    ) -> tuple[RefStartDelay, ...]:
+        """参照行に出す、参照先の着工遅れ(要望 167)。参照元の表示がオフ・帯だけ・プレビューなら空。"""
+        if (
+            not self.project.start_delay_enabled
+            or self.project.start_delay_style is StartDelayStyle.BAND
+            or self.options.read_only
+        ):
+            return ()
+        return value.start_delays
+
     def reference_chips(self, key: int | str, ti: int, task: Task) -> None:
         """参照行の、名前の右のチップ: 遅延の件数・負荷のピーク・進捗・見つからない理由。名前の欄の枠の中で呼ぶ。"""
         ref = self.refs.get(task.id)
@@ -4109,6 +4128,11 @@ class GanttChart:
             ui.label(f"負荷 {round(value.peak_load * 100)}%").style(
                 REFERENCE_CHIP_STYLE
             ).mark(f"ref-load-{key}-{ti}")
+        delays = self.reference_start_delays(value)
+        if delays:
+            ui.label(f"着工遅れ {len(delays)}件").style(
+                f"{START_DELAY_CHIP_STYLE}; background: {self.project.start_delay_color}"
+            ).tooltip(reference_delay_tip(delays)).mark(f"ref-start-delay-{key}-{ti}")
         if value.progress is not None:
             ui.label(f"{value.progress}%").style(PROGRESS_TEXT_STYLE).mark(
                 f"task-progress-{key}-{ti}"
@@ -4132,6 +4156,8 @@ class GanttChart:
             lines.append(f"実績 {short_date(value.actual_start.date())}〜{tail}")
         lines.append(f"遅れ {value.delayed} 件")
         lines.append(f"警告 {value.warned} 件")
+        if delays := self.reference_start_delays(value):
+            lines.append(f"着工遅れ {len(delays)} 件")
         lines.append(
             f"ピーク負荷 {round(value.peak_load * 100)}%({value.peak_member})"
             if value.peak_load > 1.0
