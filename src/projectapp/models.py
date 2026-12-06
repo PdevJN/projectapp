@@ -293,6 +293,23 @@ class OverloadSpan:
     total: float
 
 
+class DelayKind(StrEnum):
+    """着工遅れ・停止の種類(要望 161)。判定は`start_delay.py`。"""
+
+    START = "start"  # 着手済みで、開始が予定より遅れた
+    UNSTARTED = "unstarted"  # 開始予定を過ぎても着手していない
+    STOP = "stop"  # 実績の区間の間に、作業のなかった稼働日がある・一時停止のまま
+
+
+@dataclass(frozen=True)
+class RefStartDelay:
+    """参照先で今も続いている着工遅れ 1 件(要望 167)。スナップショットにも保存する。"""
+
+    kind: DelayKind  # UNSTARTED か STOP(続いている着工遅れは、この 2 つだけ)
+    days: int  # 稼働日数
+    task: str  # 参照先のタスク名
+
+
 @dataclass(frozen=True)
 class ReferenceValue:
     """参照先のプロジェクト全体の値(細かなタスクは持たない)。スナップショットは、これと取得日時を保存する。"""
@@ -311,6 +328,9 @@ class ReferenceValue:
     overloads: tuple[OverloadSpan, ...] = ()
     taken_at: datetime | None = None  # スナップショットを取った日時(保存した値だけ)
     warned: int = 0  # 警告(完了予定を過ぎる見込み)のタスク数。参照先自身の設定で数える
+    start_delays: tuple[
+        RefStartDelay, ...
+    ] = ()  # 参照先で今も続いている着工遅れ。日数の多い順。参照先自身の設定で判定する(要望 167)
 
     def same_as(self, other: "ReferenceValue") -> bool:
         """取得日時を除いて同じ値か(スナップショットが古いかの判定)。"""

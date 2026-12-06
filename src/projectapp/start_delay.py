@@ -8,17 +8,10 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from enum import StrEnum
 
-from projectapp.models import Project, Status, Task, TaskKind
+from projectapp.models import DelayKind, Project, Status, Task, TaskKind
 from projectapp.timeline import Schedule, crew_on, effective_start, is_workday
 from projectapp.workdays import work_day_map
-
-
-class DelayKind(StrEnum):
-    START = "start"  # 着手済みで、開始が予定より遅れた
-    UNSTARTED = "unstarted"  # 開始予定を過ぎても着手していない
-    STOP = "stop"  # 実績の区間の間に、作業のなかった稼働日がある・一時停止のまま
 
 
 @dataclass(frozen=True)
