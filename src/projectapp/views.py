@@ -460,6 +460,41 @@ IMPORT_NOT_NATIVE_MESSAGE = "ネイティブウィンドウでのみ、取り込
 KEY_GUARD_JS = key_guard_js()
 
 
+# 倍率の画面で、Quasar の部品の位置を合わせる。WebKit(ネイティブ)の CSS zoom では、要素の位置(getBoundingClientRect)
+# は倍率をかける前の px で測れるが、画面の大きさ(documentElement.clientWidth/clientHeight)とマウスの位置
+# (clientX/clientY)は、倍率をかけたあとの px になる。そのままでは、メニュー(色の選択・ヘッダーのメニューなど)が
+# はみ出しの判定を誤ってボタンに重なる・画面の外に出る、右クリックのメニューが左上にずれる、色の選択のパレットや
+# スライダーでドラッグした点が左上にずれる。画面の大きさと、右クリック・Quasar の色の選択とスライダーの上で押してから
+# 離すまでのマウスの位置(clientX/clientY と、色の選択のクリックが使う pageX/pageY)を、倍率で割ってそろえる(1 度だけ入れ、倍率はそのつど読む)。ガントチャートのドラッグなど
+# 自前の処理は倍率を自分で割るので、対象にしない。Chromium は Quasar が CSS の anchor positioning で置くので補正しない
+QUASAR_ZOOM_FIX_JS = (
+    " if (!window.appQuasarZoomFix) { window.appQuasarZoomFix = true;"
+    " const chromium = navigator.userAgentData?.brands?.some(b => b.brand === 'Chromium') === true;"
+    " const z = () => chromium ? 1 : (parseFloat(document.body.style.zoom) || 1);"
+    " for (const key of ['clientWidth', 'clientHeight']) {"
+    " const get = Object.getOwnPropertyDescriptor(Element.prototype, key).get;"
+    " Object.defineProperty(document.documentElement, key,"
+    " { configurable: true, get() { return get.call(this) / z(); } }) }"
+    " const fit = (e) => { const r = z(); if (r === 1 || e.appFitted) return; e.appFitted = true;"
+    " for (const key of ['clientX', 'clientY', 'pageX', 'pageY'])"
+    " Object.defineProperty(e, key, { value: e[key] / r }) };"
+    " const parts = '.q-color-picker, .q-slider, .q-range';"
+    " let held = false;"
+    " const down = (e) => { held = e.target instanceof Element && e.target.closest(parts) !== null; if (held) fit(e) };"
+    " const move = (e) => { if (held) fit(e) };"
+    " const up = (e) => { if (held) { fit(e); setTimeout(() => { held = false }) } };"
+    " window.addEventListener('mousedown', down, true);"
+    " window.addEventListener('pointerdown', down, true);"
+    " window.addEventListener('mousemove', move, true);"
+    " window.addEventListener('pointermove', move, true);"
+    " window.addEventListener('mouseup', up, true);"
+    " window.addEventListener('pointerup', up, true);"
+    " window.addEventListener('click', (e) => { if (e.target instanceof Element"
+    " && e.target.closest(parts) !== null) fit(e) }, true);"
+    " window.addEventListener('contextmenu', fit, true) }"
+)
+
+
 def zoom_js(percent: int) -> str:
     """画面全体の倍率をかける JS(CSS の zoom。行の高さ・バー・矢印・文字・ダイアログがそろって変わる)。"""
     ratio = round(percent / 100, 2)
@@ -474,7 +509,7 @@ def zoom_js(percent: int) -> str:
         " document.body.style.setProperty('--app-vw', (innerWidth / z) + 'px') });"
         " if (!window.appFitBound) { window.appFitBound = true;"
         " window.addEventListener('resize', window.appFit) }"
-        " window.appFit()"
+        " window.appFit();" + QUASAR_ZOOM_FIX_JS
     )
 
 

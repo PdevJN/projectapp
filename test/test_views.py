@@ -10252,3 +10252,18 @@ async def test_checking_assign_after_in_the_add_dialog_opens_the_assign_screen(
     view = views[0]
     assert [t.name for t in view.project.tasks] == ["設計"]
     assert view.assign_screen is not None
+
+
+def test_the_zoom_script_fits_quasar_parts_to_the_zoom() -> None:
+    """倍率の画面で、Quasar のメニューのはみ出しの判定(画面の大きさ)と右クリックの位置を、倍率で割ってそろえる。
+    入れるのは 1 度だけ(倍率はそのつど読む)。実際の位置は実機で確かめる(WebKit の CSS zoom に依存するため)。"""
+    script = zoom_js(80)
+    assert "window.appQuasarZoomFix" in script
+    assert "'clientWidth', 'clientHeight'" in script
+    assert "'contextmenu'" in script
+    assert (
+        "'clientX', 'clientY', 'pageX', 'pageY'" in script
+    )  # 色の選択のクリックは pageX/pageY
+    assert (
+        ".q-color-picker, .q-slider, .q-range" in script
+    )  # 色の選択・スライダーのドラッグ
