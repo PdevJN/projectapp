@@ -10267,3 +10267,20 @@ def test_the_zoom_script_fits_quasar_parts_to_the_zoom() -> None:
     assert (
         ".q-color-picker, .q-slider, .q-range" in script
     )  # 色の選択・スライダーのドラッグ
+
+
+async def test_text_inputs_turn_off_the_os_autocorrection(
+    user: User, tmp_path: Path
+) -> None:
+    """macOS の WebView の、英字の先頭の大文字補正・自動修正・スペルチェックを、入力欄で止める。"""
+    await open_header_view(user, tmp_path)
+    search = user.find(marker="search-input").elements.pop()
+    for key, value in (
+        ("autocapitalize", "off"),
+        ("autocorrect", "off"),
+        ("spellcheck", "false"),
+    ):
+        assert search._props.get(key) == value
+    assert (
+        ui.textarea().props.get("autocapitalize") == "off"
+    )  # タスク名の欄(textarea)も

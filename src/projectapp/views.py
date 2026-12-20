@@ -92,6 +92,8 @@ from projectapp.bulk_edit import (
 from projectapp.overview import Layout, OverviewNode, build_overview
 from projectapp.overview_dialog import open_overview_dialog
 from projectapp.overview_pdf import OverviewPdfError, render_pdf
+from projectapp.reference_search import search_references
+from projectapp.reference_search_dialog import open_reference_search_dialog
 from projectapp.forms import (
     MEMBER_TABLE_CSS,
     ActualTimePolicy,
@@ -495,6 +497,17 @@ QUASAR_ZOOM_FIX_JS = (
 )
 
 
+# macOS の WebView は、入力欄の英字の先頭を大文字にし、綴りを自動で直す(OS の自動修正)。タスク名・検索語・
+# プロジェクト名などで意図しない書き換えになるので、文字の入力欄では止める(メモの編集欄〔ui.editor〕は対象外)
+QUIET_INPUT_PROPS = "autocapitalize=off autocorrect=off spellcheck=false"
+
+
+def quiet_text_inputs() -> None:
+    """これから作る文字の入力欄(input・textarea)の既定に、自動修正を止める属性を入れる(Quasar が中の input に渡す)。"""
+    ui.input.default_props(QUIET_INPUT_PROPS)
+    ui.textarea.default_props(QUIET_INPUT_PROPS)
+
+
 def zoom_js(percent: int) -> str:
     """画面全体の倍率をかける JS(CSS の zoom。行の高さ・バー・矢印・文字・ダイアログがそろって変わる)。"""
     ratio = round(percent / 100, 2)
@@ -688,6 +701,7 @@ class MainView:
                 add_subsection=self.add_subsection,
                 decompose_task=self.decompose_task,
                 bulk_edit=self.bulk_edit,
+                search_references=self.open_reference_search,
                 bulk_delete=self.confirm_bulk_delete,
                 extract_tasks=self.extract_tasks,
                 copy_task=self.copy_task_below,
@@ -2961,6 +2975,18 @@ class MainView:
             return
         self.go_to_reference(name)
 
+    def open_reference_search(self, query: str) -> None:
+        """詳細検索(要望 120)。参照先の中のタスク名で探し、行を押すとその参照行の参照先を開く。"""
+        if not any(t.kind is TaskKind.REFERENCE for t in self.project.all_tasks()):
+            ui.notify("プロジェクト参照の行がありません", type="info")
+            return
+        open_reference_search_dialog(
+            query,
+            lambda text: search_references(self.project, self.reference_resolver, text),
+            self.project.reference_mode is ReferenceMode.SNAPSHOT,
+            lambda hit: self.open_reference(hit.row_id),
+        )
+
     def go_to_reference(self, name: str) -> None:
         """参照先を開く。開けたら、元のプロジェクトへ戻るリンクを出す。"""
         current = self.current_name()
@@ -4121,6 +4147,7 @@ class MainView:
         await self.refresh_holidays(quiet=True)
 
     def build(self) -> None:
+        quiet_text_inputs()
         app.on_shutdown(self.flush_main_split)
         app.on_shutdown(self.drop_staged_notes)
         ui.add_head_html(f'<script src="{HTML_TO_IMAGE_URL}"></script>')

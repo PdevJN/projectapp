@@ -12,3 +12,4 @@
 - ファイル形式を変えるときは、キーのない古いファイルを既定値で読み(移行を要らなくする)、不正な値は読込を拒否する
 - 保存は一時ファイル経由とし、新規保存は同名のファイルを上書きしない
 - 実装の経緯と設計判断は`docs/superpowers/specs/`、モジュール構成とファイル形式の注意は`docs/development.md`を参照すること
+- 文字の入力欄(`ui.input`・`ui.textarea`)は、macOS の WebView の自動修正(英字の先頭の大文字補正・綴りの自動修正・スペルチェック)を止める(`autocapitalize=off autocorrect=off spellcheck=false`を`MainView.build`で既定の props に入れる。`views.quiet_text_inputs`。メモの編集欄〔`ui.editor`〕は対象外)
