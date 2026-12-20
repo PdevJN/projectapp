@@ -32,7 +32,9 @@ from projectapp.categories import (
 from projectapp.gitops import FileChange
 from projectapp.merge import DELETED, OURS, THEIRS, Choices, Conflict, format_value
 from projectapp.models import (
+    MAX_START_DELAY_CAP,
     MAX_START_DELAY_GRACE,
+    MIN_START_DELAY_CAP,
     StartDelaySettings,
     StartDelayStyle,
     EXTRA_EFFORT_DECIMALS,
@@ -742,9 +744,15 @@ def ratio_range_text(limits: RatioLimits | None) -> str:
 
 
 def build_start_delay(
-    enabled: bool, style: str, grace: object, color: str
+    enabled: bool,
+    style: str,
+    grace: object,
+    color: str,
+    cap: object = 0,
+    propose: bool = True,
 ) -> StartDelaySettings:
-    """着工遅れの入力を検証する。猶予日数は 0〜30 の整数、色は #rrggbb(小文字にそろえる)。"""
+    """着工遅れの入力を検証する。猶予日数は 0〜30 の整数、色は #rrggbb(小文字にそろえる)。
+    日数の上限は 0(上限なし)か 10〜365 の整数(要望 166。空欄は 0)。"""
     message = f"着工遅れの猶予日数は 0〜{MAX_START_DELAY_GRACE} の整数にしてください"
     if (
         isinstance(grace, bool)
@@ -758,7 +766,17 @@ def build_start_delay(
     text = color.strip()
     if re.fullmatch(r"#[0-9a-fA-F]{6}", text) is None:
         raise ValueError("着工遅れの帯の色は #rrggbb の形で入力してください")
-    return StartDelaySettings(enabled, StartDelayStyle(style), days, text.lower())
+    cap_message = f"着工遅れの日数の上限は 0(上限なし)か {MIN_START_DELAY_CAP}〜{MAX_START_DELAY_CAP} の整数にしてください"
+    if cap is None:
+        cap = 0
+    if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap != int(cap):
+        raise ValueError(cap_message)
+    limit = int(cap)
+    if not (limit == 0 or MIN_START_DELAY_CAP <= limit <= MAX_START_DELAY_CAP):
+        raise ValueError(cap_message)
+    return StartDelaySettings(
+        enabled, StartDelayStyle(style), days, text.lower(), limit, propose
+    )
 
 
 def build_ratio_limits(upper_text: str, lower_text: str) -> RatioLimits:
@@ -2117,6 +2135,7 @@ def open_settings_dialog(
                     "settings-limit-preset"
                 )
         delay_enabled = delay_style = delay_grace = delay_color = None
+        delay_cap = delay_propose = None
         if on_start_delay is not None:
             ui.label("着工遅れ").classes("text-caption text-grey")
             ui.label(
@@ -2177,6 +2196,28 @@ def open_settings_dialog(
                     sample_chip.style(replace=chip_style(color))
 
                 delay_color.on_value_change(preview_delay_color)
+            # 日数の上限と仕切り直しの提案(要望 166)
+            with ui.row().classes("items-center"):
+                delay_cap = (
+                    ui.number(
+                        "日数の上限(稼働日・0 は上限なし)",
+                        value=start_delay.cap,
+                        min=0,
+                        max=MAX_START_DELAY_CAP,
+                        step=1,
+                        precision=0,
+                    )
+                    .props("dense")
+                    .classes("w-56")
+                    .tooltip(
+                        f"0 か {MIN_START_DELAY_CAP}〜{MAX_START_DELAY_CAP}。超えた分は数えず「+」を付けて出します"
+                    )
+                    .mark("settings-start-delay-cap")
+                )
+                delay_propose = ui.switch(
+                    "上限を超えた未着手に、仕切り直しを提案する",
+                    value=start_delay.propose,
+                ).mark("settings-start-delay-propose")
         rows = [TemplateRow(t.name, t.name, t.pattern) for t in templates or []]
         if templates is not None:
             ui.label("URL テンプレート").classes("text-caption text-grey")
@@ -2548,6 +2589,8 @@ def open_settings_dialog(
                     delay_style.value,
                     delay_grace.value,
                     delay_color.value or "",
+                    delay_cap.value if delay_cap is not None else 0,
+                    bool(delay_propose.value) if delay_propose is not None else True,
                 )
                 if chosen != start_delay:
                     on_start_delay(chosen)
@@ -2610,6 +2653,7 @@ def open_settings_dialog(
                         delay_style.value,
                         delay_grace.value,
                         delay_color.value or "",
+                        delay_cap.value if delay_cap is not None else 0,
                     )
             except ValueError as exc:
                 error.set_text(str(exc))

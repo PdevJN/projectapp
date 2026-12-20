@@ -1,6 +1,6 @@
 """着工遅れ・停止の描画(要望 161): ガントチャートの帯と名前の欄のチップ。"""
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
@@ -30,6 +30,7 @@ from projectapp.views import MainView
 from test_gantt import Recorder
 from test_views import mount_capturing, open_members_view
 from projectapp.calendar import save_cache
+from projectapp.storage import save_project
 
 BASE = date(2026, 10, 5)  # 月曜
 
@@ -316,3 +317,137 @@ async def test_the_settings_dialog_previews_the_delay_color(user: User) -> None:
     with user.client:
         color.set_value("#00897")  # 入力の途中は、前の見本のまま
     assert chip._style["background"] == "#00897b"
+
+
+# --- 日数の上限と仕切り直しの提案(要望 166) ---
+
+
+def capped_project(**settings: object) -> Project:
+    """未着手のまま、古い(9/1)・新しい(9/15)の 2 件。10/9 の時点でどちらも上限 10 を超える。"""
+    tasks = [
+        Task("新しい", id="new", planned_start=datetime(2026, 9, 15, 9)),
+        Task("古い", id="old", planned_start=datetime(2026, 9, 1, 9)),
+    ]
+    return Project(
+        "demo",
+        base_date=date(2026, 9, 1),
+        sections=[Section("開発", tasks)],
+        start_delay_cap=10,
+        **settings,  # type: ignore[arg-type]
+    )
+
+
+async def test_a_capped_delay_shows_a_plus_and_the_oldest_gets_the_proposal(
+    user: User,
+) -> None:
+    mount(capped_project())
+    await user.open("/")
+    await user.should_see("未着手 +10+日")
+    await user.should_see(marker="task-reschedule-0-1")  # 古い(2 行目)だけ
+    await user.should_not_see(marker="task-reschedule-0-0")
+
+
+async def test_no_proposal_when_it_is_off(user: User) -> None:
+    mount(capped_project(start_delay_propose=False))
+    await user.open("/")
+    await user.should_see("未着手 +10+日")
+    await user.should_not_see(marker="task-reschedule-0-1")
+
+
+async def test_no_proposal_on_the_read_only_chart(user: User) -> None:
+    mount(capped_project(), options=ViewOptions(read_only=True))
+    await user.open("/")
+    await user.should_not_see(marker="task-reschedule-0-1")
+
+
+async def test_the_band_only_style_still_shows_the_proposal(user: User) -> None:
+    mount(capped_project(start_delay_style=StartDelayStyle.BAND))
+    await user.open("/")
+    await user.should_not_see("未着手 +10+日")
+    await user.should_see(marker="task-reschedule-0-1")
+
+
+async def test_the_proposal_button_calls_the_action(user: User) -> None:
+    recorder = Recorder()
+    called: list[str] = []
+    recorder.actions.reschedule_task = called.append
+
+    @ui.page("/")
+    def index() -> None:
+        GanttChart(
+            capped_project(),
+            {},
+            recorder.actions,
+            now=lambda: datetime(2026, 10, 9, 10),
+        ).build()
+
+    await user.open("/")
+    user.find(marker="task-reschedule-0-1").click()
+    assert called == ["old"]
+
+
+async def test_the_settings_dialog_reports_the_cap_and_propose(user: User) -> None:
+    applied: list[StartDelaySettings] = []
+    open_dialog_page(StartDelaySettings(), applied)
+    await user.open("/")
+    user.find("open").click()
+    user.find(marker="settings-start-delay-cap").elements.pop().set_value(60)
+    user.find(marker="settings-start-delay-propose").elements.pop().set_value(False)
+    user.find(marker="settings-apply").click()
+    assert applied == [
+        StartDelaySettings(True, StartDelayStyle.BOTH, 0, "#7e57c2", 60, False)
+    ]
+
+
+async def test_a_bad_cap_keeps_the_dialog_open(user: User) -> None:
+    applied: list[StartDelaySettings] = []
+    open_dialog_page(StartDelaySettings(), applied)
+    await user.open("/")
+    user.find("open").click()
+    user.find(marker="settings-start-delay-cap").elements.pop().set_value(5)
+    user.find(marker="settings-apply").click()
+    assert applied == []
+    await user.should_see("日数の上限は")
+
+
+async def test_rescheduling_moves_the_oldest_task_to_a_workday_from_today(
+    user: User, tmp_path: Path
+) -> None:
+    from projectapp import clock
+    from projectapp.start_delay import reschedule_day
+
+    today = clock.today()
+    old_start = datetime.combine(today, time(9)) - timedelta(days=400)
+    project = Project(
+        "本体",
+        base_date=old_start.date(),
+        tasks=[
+            Task(
+                "古い",
+                id="old",
+                planned_start=old_start,
+                planned_end=old_start + timedelta(days=3),
+            )
+        ],
+        start_delay_cap=10,
+    )
+    save_project(project, tmp_path)
+    save_cache({}, tmp_path)
+    views: list[MainView] = []
+    mount_capturing(tmp_path, views)
+    await user.open("/")
+    view = views[0]
+    with view.client:
+        view.request_open("本体")
+    await user.should_see("古い")
+    user.find(marker="task-reschedule-top-0").click()
+    await user.should_see("仕切り直す")
+    user.find(marker="confirm-ok").click()
+    task = view.project.task_map()["old"]
+    expected = reschedule_day(
+        task, view.project, view.holidays, old_start.date(), today
+    )
+    assert task.planned_start == datetime.combine(expected, time(9))
+    assert task.planned_end == task.planned_start + timedelta(days=3)
+    assert view.is_dirty()
+    await user.should_not_see(marker="task-reschedule-top-0")

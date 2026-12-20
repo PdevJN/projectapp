@@ -259,11 +259,12 @@ class StartDelayRow:
 
     name: str  # 参照先のタスクは`タスク名(参照先名)`
     kind: DelayKind  # UNSTARTED か STOP
-    days: int  # 稼働日数
+    days: int  # 稼働日数(上限を超えたときは上限の値)
     assignee_names: tuple[str, ...] = ()
     task_id: str = field(
         default="", compare=False
     )  # 開いているプロジェクトのタスクの id。参照先のタスクは空(アサイン画面の対象外。要望 168)。行を`==`で比べるテストがあるので、比較には入れない
+    capped: bool = False  # 日数の上限を超えたか(要望 166)
 
 
 @dataclass
@@ -835,6 +836,7 @@ def _start_delay_rows(entries: Sequence[Entry], now: datetime) -> list[StartDela
                         delay.days,
                         tuple(task.assignee_names),
                         task_id="" if entry.origin else task.id,
+                        capped=delay.capped,
                     )
                 )
     found.sort(key=lambda row: -row.days)

@@ -120,6 +120,7 @@ from projectapp.start_delay import (
     chip_style,
     chip_texts,
     reference_delay_tip,
+    reschedule_target,
     start_delays,
 )
 from projectapp.summary import children_of, parent_map, summary_progress, summary_status
@@ -754,6 +755,9 @@ class GanttActions:
     search_references: Callable[[str], object] = lambda query: (
         None
     )  # 詳細検索(要望 120)。検索欄の今の語を渡す
+    reschedule_task: Callable[[str], object] = lambda task_id: (
+        None
+    )  # 着工遅れの仕切り直し(要望 166)。タスク id
     bulk_delete: Callable[[list[str]], object] = lambda ids: None
     extract_tasks: Callable[[list[str]], object] = lambda ids: None
     copy_task: Callable[[SectionPath, int], object] = lambda path, ti: None
@@ -876,6 +880,9 @@ class GanttChart:
         self.category_lookup: dict[str, Category] = {}
         self.icon_lookup: dict[str, str] = {}
         self.schedule = Schedule(project, self.holidays)
+        self.reschedule_id = (
+            ""  # 仕切り直しを提案するタスクの id(要望 166)。描画のたびに選び直す
+        )
         self.forecast_cache: dict[str, Forecast | None] = {}
         self.trial_results: dict[
             str, TrialResult
@@ -2706,6 +2713,7 @@ class GanttChart:
         self.parents = parent_map(self.project)
         self.refs = self.references_of()
         self.schedule = Schedule(self.project, self.holidays, self.reference_values())
+        self.reschedule_id = self.pick_reschedule()
         self.forecast_cache.clear()
         columns = build_columns(
             self.project,
@@ -3666,14 +3674,30 @@ class GanttChart:
                 " pointer-events: none; user-select: none"
             ).mark(f"start-delay-{key}-{ti}-{n}")
 
+    def pick_reschedule(self) -> str:
+        """仕切り直しを提案するタスクの id。読み取り専用・該当なしは空(要望 166)。"""
+        if self.options.read_only:
+            return ""
+        found = reschedule_target(
+            self.project, self.holidays, self.schedule, self.now()
+        )
+        return "" if found is None else found[0].id
+
     def start_delay_chips(self, key: int | str, ti: int, task: Task) -> None:
-        """名前の欄の着工遅れ・停止のチップ。名前の欄の枠の中で呼ぶ。"""
-        if self.project.start_delay_style is StartDelayStyle.BAND:
-            return
-        for n, (_, text, tip) in enumerate(chip_texts(self.delays_of(task))):
-            ui.label(text).style(chip_style(self.project.start_delay_color)).tooltip(
-                tip
-            ).mark(f"task-start-delay-{key}-{ti}-{n}")
+        """名前の欄の着工遅れ・停止のチップ。名前の欄の枠の中で呼ぶ。
+        仕切り直しを提案するタスクには、チップの後ろに`仕切り直す…`を出す(要望 166。帯だけの表し方でも出す)。"""
+        if self.project.start_delay_style is not StartDelayStyle.BAND:
+            for n, (_, text, tip) in enumerate(chip_texts(self.delays_of(task))):
+                ui.label(text).style(
+                    chip_style(self.project.start_delay_color)
+                ).tooltip(tip).mark(f"task-start-delay-{key}-{ti}-{n}")
+        if self.reschedule_id and task.id == self.reschedule_id:
+            handler = self.actions.reschedule_task
+            ui.button(
+                "仕切り直す…", on_click=lambda _=None, tid=task.id: handler(tid)
+            ).props("flat dense no-caps size=sm").classes("q-px-xs").tooltip(
+                f"日数の上限({self.project.start_delay_cap}日)を超えた未着手のうち、最も古いタスクです。開始予定を今日(か次の稼働日)に移します"
+            ).mark(f"task-reschedule-{key}-{ti}")
 
     def actual_bars(
         self,

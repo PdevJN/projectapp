@@ -64,7 +64,7 @@ def compute_reference(
     delays = (
         sorted(
             (
-                RefStartDelay(delay.kind, delay.days, task.name)
+                RefStartDelay(delay.kind, delay.days, task.name, delay.capped)
                 for task in tasks
                 if task.kind is TaskKind.NORMAL and task.status is not Status.DONE
                 for delay in start_delays(task, project, holidays, schedule, now)

@@ -44,7 +44,9 @@ from projectapp.models import (
     DelayKind,
     RefStartDelay,
     DEFAULT_START_DELAY_COLOR,
+    MAX_START_DELAY_CAP,
     MAX_START_DELAY_GRACE,
+    MIN_START_DELAY_CAP,
     StartDelayStyle,
     MAX_WARNING_LIMIT,
     MIN_WARNING_LIMIT,
@@ -970,6 +972,24 @@ def _start_delay_color(value: Any) -> str:
     return value.lower()
 
 
+def _start_delay_cap(value: Any) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not (value == 0 or MIN_START_DELAY_CAP <= value <= MAX_START_DELAY_CAP)
+    ):
+        raise ValueError(
+            f"着工遅れの日数の上限は 0(上限なし)か {MIN_START_DELAY_CAP}〜{MAX_START_DELAY_CAP} の整数にしてください: {value!r}"
+        )
+    return value
+
+
+def _start_delay_propose(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"仕切り直しの提案の設定が正しくありません: {value!r}")
+    return value
+
+
 def _ratio_limit(value: Any, name: str) -> float | None:
     """相対比率の上限・下限。null は設定なし(既定の 50〜150%)。数値以外・非有限・範囲外は ValueError。"""
     if value is None:
@@ -1060,15 +1080,17 @@ def _ref_start_delays(raw: Any) -> tuple[RefStartDelay, ...]:
         if not isinstance(item, dict):
             raise ValueError("スナップショットの着工遅れが正しくありません")
         kind, days, task = item.get("kind"), item.get("days"), item.get("task")
+        capped = item.get("capped", False)  # version 26 以前はキーなし
         if (
             kind not in REF_DELAY_KINDS
             or isinstance(days, bool)
             or not isinstance(days, int)
             or days < 1
             or not isinstance(task, str)
+            or not isinstance(capped, bool)
         ):
             raise ValueError(f"スナップショットの着工遅れが正しくありません: {item!r}")
-        found.append(RefStartDelay(DelayKind(kind), days, task))
+        found.append(RefStartDelay(DelayKind(kind), days, task, capped))
     return tuple(found)
 
 
@@ -1650,6 +1672,14 @@ def parse_project(text: str, name: str) -> Project:
             _start_delay_color(raw.get("start_delay_color", DEFAULT_START_DELAY_COLOR))
             if ctx.version >= 24
             else DEFAULT_START_DELAY_COLOR
+        ),
+        start_delay_cap=(
+            _start_delay_cap(raw.get("start_delay_cap", 0)) if ctx.version >= 27 else 0
+        ),
+        start_delay_propose=(
+            _start_delay_propose(raw.get("start_delay_propose", True))
+            if ctx.version >= 27
+            else True
         ),
         ratio_limit_upper=ratio_limits.upper,
         ratio_limit_lower=ratio_limits.lower,

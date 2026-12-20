@@ -39,6 +39,8 @@ PROJECT_KEYS = (
     "start_delay_style",
     "start_delay_grace",
     "start_delay_color",
+    "start_delay_cap",
+    "start_delay_propose",
     "ratio_limit_upper",
     "ratio_limit_lower",
 )
@@ -48,6 +50,7 @@ START_DELAY_KEYS = (
     "start_delay_grace",
     "start_delay_color",
 )
+START_DELAY_CAP_KEYS = ("start_delay_cap", "start_delay_propose")
 COLLECTION_KEYS = ("members", "parameters", "categories", "url_templates", "events")
 SECTION_LABELS = {
     "project": "プロジェクト設定",
@@ -69,6 +72,7 @@ class ImportFile:
     start_delay_given: bool = (
         True  # 着工遅れの 4 項目のキーがそろっていたか(古い設定ファイルにはない)
     )
+    start_delay_cap_given: bool = True  # 日数の上限と提案のキーがそろっていたか(要望 166 より前の設定ファイルにはない)
 
 
 def build_settings(project: Project) -> dict[str, Any]:
@@ -137,6 +141,7 @@ def parse_settings(text: str) -> ImportFile:
         any(key in raw for key in PROJECT_KEYS),
         "actual_time_optional" in raw,
         all(key in raw for key in START_DELAY_KEYS),
+        all(key in raw for key in START_DELAY_CAP_KEYS),
     )
 
 
@@ -150,6 +155,9 @@ def _incoming_project(current: Project, incoming: ImportFile) -> Project:
         project.start_delay_style = current.start_delay_style
         project.start_delay_grace = current.start_delay_grace
         project.start_delay_color = current.start_delay_color
+    if not incoming.start_delay_cap_given:
+        project.start_delay_cap = current.start_delay_cap
+        project.start_delay_propose = current.start_delay_propose
     return project
 
 
@@ -215,6 +223,10 @@ def _describe(project: Project) -> dict[str, str]:
         }[project.start_delay_style.value],
         "着工遅れの猶予日数": f"{project.start_delay_grace}日",
         "着工遅れの帯の色": project.start_delay_color,
+        "着工遅れの日数の上限": (
+            f"{project.start_delay_cap}日" if project.start_delay_cap else "なし"
+        ),
+        "仕切り直しの提案": "出す" if project.start_delay_propose else "出さない",
         "相対比率の上限": ratio(project.ratio_limit_upper),
         "相対比率の下限": ratio(project.ratio_limit_lower),
     }
@@ -321,6 +333,8 @@ def _apply_project_settings(
     work.start_delay_style = source.start_delay_style
     work.start_delay_grace = source.start_delay_grace
     work.start_delay_color = source.start_delay_color
+    work.start_delay_cap = source.start_delay_cap
+    work.start_delay_propose = source.start_delay_propose
     work.ratio_limit_upper, work.ratio_limit_lower = (
         source.ratio_limit_upper,
         source.ratio_limit_lower,

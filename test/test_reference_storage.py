@@ -44,7 +44,7 @@ def reference_task(**kwargs: object) -> Task:
 
 
 def test_format_version_is_12() -> None:
-    assert FORMAT_VERSION == 26
+    assert FORMAT_VERSION == 27
 
 
 def test_a_reference_task_round_trips_with_its_snapshot() -> None:
@@ -165,10 +165,10 @@ def snapshot_raw() -> dict:
 
 def test_the_start_delays_round_trip() -> None:
     raw = snapshot_raw()
-    assert raw["version"] == 26
+    assert raw["version"] == 27
     assert raw["tasks"][0]["ref_snapshot"]["start_delays"] == [
-        {"kind": "unstarted", "days": 5, "task": "設計レビュー"},
-        {"kind": "stop", "days": 2, "task": "移行"},
+        {"kind": "unstarted", "days": 5, "task": "設計レビュー", "capped": False},
+        {"kind": "stop", "days": 2, "task": "移行", "capped": False},
     ]
     loaded = parse_project(json.dumps(raw), "p")
     assert loaded.tasks[0].ref_snapshot.start_delays == DELAYS  # type: ignore[union-attr]
