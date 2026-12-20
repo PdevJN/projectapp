@@ -74,6 +74,7 @@ from projectapp.models import (
     ExtraEffort,
     Member,
     Parameter,
+    Project,
     Team,
     Priority,
     RatioLimits,
@@ -87,6 +88,7 @@ from projectapp.models import (
 from projectapp.ratios import effective_ratio, limit_note, ratio_detail
 from projectapp.teams import add_team_members, team_member_names
 from projectapp.reassign import needs_review, reviewed_end
+from projectapp.shortage import Shortage, shortage_hint, shortage_text, task_shortage
 from projectapp.task_sections import (
     FOLDABLE,
     TITLES,
@@ -347,6 +349,9 @@ class DateTimeFields:
             holidays,
         )
         self.effort = task.effort_hours
+        self.on_refresh: Callable[[], object] | None = (
+            None  # 完了予定の欄を更新したあとに呼ぶ(不足の行。要望 158)
+        )
         self._crew = list(crew)
         self._weeks = CrewTrack(
             [list(week) for week in weeks], getattr(weeks, "step", 7)
@@ -523,6 +528,8 @@ class DateTimeFields:
                 pass
         self.end_hint.set_text(hint)
         self.computed.set_value(computed.strftime("%Y-%m-%d %H:%M") if computed else "")
+        if self.on_refresh is not None:
+            self.on_refresh()
 
     def _computed_end(self) -> datetime | None:
         try:
@@ -1552,9 +1559,11 @@ def open_task_dialog(
     reference_choices: list[str] | None = None,
     teams: list[Team] | None = None,
     on_save_assign: Callable[[Task], object] | None = None,
+    project: Project | None = None,
 ) -> ui.dialog:
     """タスクの追加・編集ダイアログ。`on_save_assign`(追加のときだけ)があると、`保存後にアサイン画面を開く`のチェックを出し、
-    オンで保存したときは`on_save`の代わりに呼ぶ(要望 157。アサインできないタスクは`on_save`)。"""
+    オンで保存したときは`on_save`の代わりに呼ぶ(要望 157。アサインできないタスクは`on_save`)。
+    `project`があると、担当の節に基準日までの割り当ての不足・余裕を出す(要望 158。入力中の値で算出する)。"""
     initial = task or Task("")
     is_summary = (
         initial.kind is TaskKind.SUMMARY
@@ -1712,6 +1721,38 @@ def open_task_dialog(
             conversion = (
                 ui.label("").classes("text-caption text-grey").mark("task-conversion")
             )
+            shortage_line = ui.label("").classes("text-caption").mark("task-shortage")
+            shortage_line.set_visibility(False)
+            ready = {"on": False}  # 欄がそろうまでは、不足を算出しない
+
+            def refresh_shortage(_event: object = None) -> None:
+                """担当の節の、基準日までの不足・余裕の行(要望 158)。出せないとき・入力の途中は隠す。"""
+                value: Shortage | str = "未計算"
+                if project is not None and ready["on"]:
+                    try:
+                        value = task_shortage(
+                            draft(placeholder=True), project, holidays or {}, now()
+                        )
+                    except ValueError:  # 入力の途中(書式の誤り)
+                        pass
+                if isinstance(value, str):
+                    shortage_line.set_visibility(False)
+                    return
+                shortage_line.set_text(
+                    f"{value.basis} {value.due:%m/%d} まで: {shortage_text(value)}"
+                )
+                shortage_line.props(f'title="{shortage_hint(value)}"')
+                shortage_line.classes(
+                    replace="text-caption"
+                    + (" text-bold" if value.kind == "不足" else "")
+                )
+                shortage_line.style(
+                    "color: var(--warning)"
+                    if value.kind == "不足"
+                    else "color: inherit"
+                )
+                shortage_line.set_visibility(True)
+
             extra_state: dict[str, list[ExtraEffort]] = {
                 "items": list(initial.extra_efforts)
             }
@@ -1890,6 +1931,7 @@ def open_task_dialog(
             """補足と表示を更新する。追加のあるときだけ、もとの見積もりと合計を出す。通常タスクで工数のあるときだけ見せる。"""
             items = extra_state["items"]
             base_hours = effort.value or 0.0
+            refresh_shortage()
             added = sum(e.hours for e in items)
             extra_note.set_text(
                 f"もとの見積もり {base_hours:g}h。追加 +{added:g}h で合計 {base_hours + added:g}h"
@@ -1955,6 +1997,7 @@ def open_task_dialog(
             progress_field = TaskProgressField(initial.progress)
 
         def on_actual_change(_event: object = None) -> None:
+            refresh_shortage()
             if suggest["manual"] or progress_field.slider.dragging:
                 return  # つまみを動かしている最中は、離したときにまとめて提案する
             suggested = suggest_status(
@@ -2253,38 +2296,41 @@ def open_task_dialog(
                 return "actuals" if str(exc) == message else None
             return None
 
+        def draft(placeholder: bool = False) -> Task:
+            """入力値から作るタスク。入力が解釈できないときは ValueError。
+            `placeholder`は、名前が空でも仮の名前で作る(不足の算出に使う。名前は計算に関わらない)。"""
+            return build_task(
+                task,
+                name=(name.value or "") or ("仮" if placeholder else ""),
+                category_id=category.value or None,
+                planned_start=fields.start_text(),
+                planned_end=fields.end_text(),
+                planned_end_manual=bool(fields.manual.value),
+                deadline=fields.deadline_text(),
+                effort_hours=effort.value,
+                priority=priority.value,
+                status=Status(status.value),
+                color=color.value or initial.color,
+                assignees=assignee_fields.rows(),
+                predecessors=merged_predecessors(),
+                kind=TaskKind.SUMMARY if is_summary else TaskKind(kind.value),
+                linkable_ids=frozenset(options) | frozenset(initial.predecessors),
+                actual_start=actual_fields.start_text(),
+                actual_end=actual_fields.end_text(),
+                actual_rows=actual_fields.rows()
+                if isinstance(actual_fields, IntervalFields)
+                else None,
+                progress=progress_field.value,
+                urls=build_urls(url_fields.rows(), templates),
+                parameters=chosen_parameters if parameter_select is not None else None,
+                ref_project=ref_project.value or "",
+                extra_efforts=extra_state["items"],
+            )
+
         def save() -> None:
             error.set_text("")
             try:
-                result = build_task(
-                    task,
-                    name=name.value or "",
-                    category_id=category.value or None,
-                    planned_start=fields.start_text(),
-                    planned_end=fields.end_text(),
-                    planned_end_manual=bool(fields.manual.value),
-                    deadline=fields.deadline_text(),
-                    effort_hours=effort.value,
-                    priority=priority.value,
-                    status=Status(status.value),
-                    color=color.value or initial.color,
-                    assignees=assignee_fields.rows(),
-                    predecessors=merged_predecessors(),
-                    kind=TaskKind.SUMMARY if is_summary else TaskKind(kind.value),
-                    linkable_ids=frozenset(options) | frozenset(initial.predecessors),
-                    actual_start=actual_fields.start_text(),
-                    actual_end=actual_fields.end_text(),
-                    actual_rows=actual_fields.rows()
-                    if isinstance(actual_fields, IntervalFields)
-                    else None,
-                    progress=progress_field.value,
-                    urls=build_urls(url_fields.rows(), templates),
-                    parameters=chosen_parameters
-                    if parameter_select is not None
-                    else None,
-                    ref_project=ref_project.value or "",
-                    extra_efforts=extra_state["items"],
-                )
+                result = draft()
             except ValueError as exc:
                 error.set_text(str(exc))
                 if (key := error_section(str(exc))) is not None:
@@ -2325,6 +2371,12 @@ def open_task_dialog(
                 f"残りの作業を新しい条件で見直すと、完了予定は {new_end:%Y-%m-%d %H:%M} です。"
             )
             review.open()
+
+        ready["on"] = True
+        fields.on_refresh = refresh_shortage
+        for widget in (status, kind, predecessors, effort.unit):
+            widget.on_value_change(refresh_shortage)
+        refresh_shortage()
 
         with ui.dialog() as confirm, ui.card():
             ui.label("編集内容を確定しますか?")

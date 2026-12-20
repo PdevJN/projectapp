@@ -3095,7 +3095,7 @@ class MainView:
         self.after_edit()
 
     def link_args(self, task: Task | None) -> dict[str, Any]:
-        """編集ダイアログに渡す、先行タスクとリンクの引数。"""
+        """編集ダイアログに渡す、先行タスクとリンクの引数(不足の算出に使うプロジェクトを含む)。"""
         schedule = Schedule(self.project, self.holidays)
         by_id = {t.id: t for t in self.project.all_tasks()}
 
@@ -3106,6 +3106,7 @@ class MainView:
         return {
             "link_options": link_options(self.project, task),
             "finish_of": finish_of,
+            "project": self.project,  # 担当の節の、割り当ての不足(要望 158)
             "url_templates": self.project.url_templates,
             "parameters": self.project.parameters,
             "ratio_limits": self.project.ratio_limits,
