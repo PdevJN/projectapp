@@ -116,6 +116,8 @@ from projectapp.urls import resolve
 from projectapp.start_delay import (
     DelayKind,
     StartDelay,
+    band_style,
+    chip_style,
     chip_texts,
     reference_delay_tip,
     start_delays,
@@ -216,11 +218,6 @@ BAR_TOP_PX = 6
 BAR_HEIGHT_PX = ROW_HEIGHT_PX - 12
 ACTUAL_HEIGHT_PX = BAR_HEIGHT_PX // 2  # 実績の棒は、予定の棒の下半分
 ACTUAL_TOP_PX = BAR_TOP_PX + BAR_HEIGHT_PX - ACTUAL_HEIGHT_PX
-START_DELAY_FILL_PERCENT = 35  # 着工遅れの帯の塗りの濃さ(色の何%を、透明に混ぜるか)
-START_DELAY_CHIP_STYLE = (
-    "color: #fff; border-radius: 8px; padding: 0 6px; font-size: 11px;"
-    " white-space: nowrap; flex: 0 0 auto"
-)
 SUMMARY_BAND_HEIGHT_PX = 9  # まとめの細い帯(通常の棒は BAR_HEIGHT_PX)
 SUMMARY_BAND_TOP_PX = (ROW_HEIGHT_PX - SUMMARY_BAND_HEIGHT_PX) // 2 - 1
 SUMMARY_TIP_PX = 6  # 帯の両端の三角の半幅
@@ -3653,10 +3650,8 @@ class GanttChart:
             ui.element("div").style(
                 f"position: absolute; left: {from_name(left * width)};"
                 f" width: {max(length * width, MIN_BAR_PX):.1f}px;"
-                f" top: {top}px; height: {height}px;"
-                f" background: color-mix(in srgb, {color} {START_DELAY_FILL_PERCENT}%, transparent);"
-                f" border: 1.5px dashed {color}; box-sizing: border-box;"
-                " border-radius: 3px; pointer-events: none; user-select: none"
+                f" top: {top}px; height: {height}px; {band_style(color)};"
+                " pointer-events: none; user-select: none"
             ).mark(f"start-delay-{key}-{ti}-{n}")
 
     def start_delay_chips(self, key: int | str, ti: int, task: Task) -> None:
@@ -3664,9 +3659,9 @@ class GanttChart:
         if self.project.start_delay_style is StartDelayStyle.BAND:
             return
         for n, (_, text, tip) in enumerate(chip_texts(self.delays_of(task))):
-            ui.label(text).style(
-                f"{START_DELAY_CHIP_STYLE}; background: {self.project.start_delay_color}"
-            ).tooltip(tip).mark(f"task-start-delay-{key}-{ti}-{n}")
+            ui.label(text).style(chip_style(self.project.start_delay_color)).tooltip(
+                tip
+            ).mark(f"task-start-delay-{key}-{ti}-{n}")
 
     def actual_bars(
         self,
@@ -4137,7 +4132,7 @@ class GanttChart:
         delays = self.reference_start_delays(value)
         if delays:
             ui.label(f"着工遅れ {len(delays)}件").style(
-                f"{START_DELAY_CHIP_STYLE}; background: {self.project.start_delay_color}"
+                chip_style(self.project.start_delay_color)
             ).tooltip(reference_delay_tip(delays)).mark(f"ref-start-delay-{key}-{ti}")
         if value.progress is not None:
             ui.label(f"{value.progress}%").style(PROGRESS_TEXT_STYLE).mark(

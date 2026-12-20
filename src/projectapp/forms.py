@@ -99,6 +99,7 @@ from projectapp.workdays import (
     sort_work_days,
     validate_work_days,
 )
+from projectapp.start_delay import band_style, chip_style
 from projectapp.teams import membership_error, membership_summary, normalize
 from projectapp.teams_dialog import open_member_teams_dialog, teams_panel
 from projectapp.ratios import (
@@ -2143,11 +2144,39 @@ def open_settings_dialog(
                     .mark("settings-start-delay-grace")
                 )
                 delay_color = (
-                    ui.color_input("帯の色(#RRGGBB)", value=start_delay.color)
+                    ui.color_input(
+                        "帯の色(#RRGGBB)", value=start_delay.color, preview=True
+                    )
                     .classes("w-48")
                     .mark("settings-start-delay-color")
                 )
                 delay_color.picker.q_color.props("no-header no-footer format-model=hex")
+                # 見本(要望 174): ガントチャートと同じ描き方の帯とチップ。入力の途中(#rrggbb でない値)は前の見本のまま
+                sample_band = (
+                    ui.element("div")
+                    .style(
+                        f"width: 56px; height: 18px; {band_style(start_delay.color)}"
+                    )
+                    .tooltip("帯の見本")
+                    .mark("settings-start-delay-sample-band")
+                )
+                sample_chip = (
+                    ui.label("着工 +3日")
+                    .style(chip_style(start_delay.color))
+                    .tooltip("チップの見本")
+                    .mark("settings-start-delay-sample-chip")
+                )
+
+                def preview_delay_color(event: ValueChangeEventArguments) -> None:
+                    color = (event.value or "").strip()
+                    if re.fullmatch(r"#[0-9a-fA-F]{6}", color) is None:
+                        return
+                    sample_band.style(
+                        replace=f"width: 56px; height: 18px; {band_style(color)}"
+                    )
+                    sample_chip.style(replace=chip_style(color))
+
+                delay_color.on_value_change(preview_delay_color)
         rows = [TemplateRow(t.name, t.name, t.pattern) for t in templates or []]
         if templates is not None:
             ui.label("URL テンプレート").classes("text-caption text-grey")

@@ -20,6 +20,53 @@ from projectapp.models import (
 from projectapp.timeline import Schedule, crew_on, effective_start, is_workday
 from projectapp.workdays import work_day_map
 
+FILL_PERCENT = 35  # 帯の塗りの濃さ(色の何%を、透明に混ぜるか)
+CHIP_STYLE = (
+    "border-radius: 8px; padding: 0 6px; font-size: 11px;"
+    " white-space: nowrap; flex: 0 0 auto"
+)
+LIGHT_TEXT, DARK_TEXT = "#fff", "#212121"  # チップの文字色の候補
+
+
+def _luminance(color: str) -> float:
+    """WCAG の相対輝度(#rrggbb)。"""
+
+    def channel(value: int) -> float:
+        c = value / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(int(color[i : i + 2], 16)) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast(a: float, b: float) -> float:
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def chip_text_color(color: str) -> str:
+    """チップの文字色(要望 174)。白と濃い灰色のうち、地の色とのコントラスト比が高いほう。読めない値は白。"""
+    try:
+        back = _luminance(color)
+    except ValueError:
+        return LIGHT_TEXT
+    light = _contrast(back, _luminance("#ffffff"))
+    dark = _contrast(back, _luminance(DARK_TEXT))
+    return LIGHT_TEXT if light >= dark else DARK_TEXT
+
+
+def band_style(color: str) -> str:
+    """帯の塗りと枠(位置と大きさは除く)。半透明の塗りと点線の枠で、斜線は使わない(割り当て超過の縞と区別する)。
+    ガントチャートと設定の見本(要望 174)で共有する。"""
+    return (
+        f"background: color-mix(in srgb, {color} {FILL_PERCENT}%, transparent);"
+        f" border: 1.5px dashed {color}; box-sizing: border-box; border-radius: 3px"
+    )
+
+
+def chip_style(color: str) -> str:
+    """チップの見た目。ガントチャートと設定の見本(要望 174)で共有する。文字色は地の色に合わせて選ぶ。"""
+    return f"color: {chip_text_color(color)}; {CHIP_STYLE}; background: {color}"
+
 
 @dataclass(frozen=True)
 class StartDelay:
