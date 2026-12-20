@@ -335,3 +335,23 @@ def test_a_stop_and_an_unstarted_task_also_use_personal_workdays() -> None:
     assert delays_with([member], stopped, day(4)) == [(DelayKind.STOP, 1)]
     waiting = crewed(day(0), ["田中"])
     assert delays_with([member], waiting, day(3)) == [(DelayKind.UNSTARTED, 2)]
+
+
+@pytest.mark.parametrize(
+    ("color", "text"),
+    [
+        ("#7e57c2", "#fff"),  # 既定の紫
+        ("#000000", "#fff"),
+        ("#1565c0", "#fff"),  # 濃い青
+        ("#ffffff", "#212121"),  # 文字と同じ白
+        ("#fdd835", "#212121"),  # 黄
+        ("#80deea", "#212121"),  # 水色
+        ("#FFFFFF", "#212121"),  # 大文字
+    ],
+)
+def test_the_chip_text_contrasts_with_the_color(color: str, text: str) -> None:
+    """チップの文字色は、地の色とのコントラストが高いほう(要望 174)。"""
+    from projectapp.start_delay import chip_style, chip_text_color
+
+    assert chip_text_color(color) == text
+    assert f"color: {text};" in chip_style(color)

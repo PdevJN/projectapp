@@ -295,3 +295,24 @@ async def test_moving_the_bar_updates_the_delay(user: User) -> None:
     charts[0].set_project(project)
     await user.should_not_see(marker="task-start-delay-0-0-0")
     await user.should_not_see(marker="start-delay-0-0-0")
+
+
+async def test_the_settings_dialog_previews_the_delay_color(user: User) -> None:
+    """帯の色の欄の横に、ガントチャートと同じ描き方の帯とチップの見本を出し、入力に追従する(要望 174)。"""
+    open_dialog_page(StartDelaySettings(), [])
+    await user.open("/")
+    user.find("open").click()
+    band = user.find(marker="settings-start-delay-sample-band").elements.pop()
+    chip = user.find(marker="settings-start-delay-sample-chip").elements.pop()
+    assert band._style["border"] == "1.5px dashed #7e57c2"
+    assert "#7e57c2" in band._style["background"]
+    assert chip._style["background"] == "#7e57c2"
+    color = user.find(marker="settings-start-delay-color").elements.pop()
+    assert color.button._style["background-color"] == "#7e57c2"  # type: ignore[attr-defined]
+    with user.client:
+        color.set_value("#00897b")
+    assert band._style["border"] == "1.5px dashed #00897b"
+    assert chip._style["background"] == "#00897b"
+    with user.client:
+        color.set_value("#00897")  # 入力の途中は、前の見本のまま
+    assert chip._style["background"] == "#00897b"
