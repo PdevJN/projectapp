@@ -751,6 +751,9 @@ class GanttActions:
     )  # 右クリックの`メモ…`
     # 選択中の一括操作(見えている選択済みのタスク id。描画順)
     bulk_edit: Callable[[list[str]], object] = lambda ids: None
+    search_references: Callable[[str], object] = lambda query: (
+        None
+    )  # 詳細検索(要望 120)。検索欄の今の語を渡す
     bulk_delete: Callable[[list[str]], object] = lambda ids: None
     extract_tasks: Callable[[list[str]], object] = lambda ids: None
     copy_task: Callable[[SectionPath, int], object] = lambda path, ti: None
@@ -2046,6 +2049,15 @@ class GanttChart:
                 )
                 .mark("search-input")
             )
+            if not self.options.read_only:
+                ui.button(
+                    "詳細…",
+                    on_click=lambda: self.actions.search_references(
+                        (self.search_input.value or "") if self.search_input else ""
+                    ),
+                ).props("flat dense no-caps").tooltip(
+                    "プロジェクト参照の参照先の中のタスク名で探す"
+                ).mark("search-detail")
             self.assignee_select = (
                 ui.select(
                     self.assignee_options(),
