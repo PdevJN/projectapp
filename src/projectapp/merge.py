@@ -247,6 +247,8 @@ SETTING_LABELS = {
     "start_delay_style": "着工遅れの表し方",
     "start_delay_grace": "着工遅れの猶予日数",
     "start_delay_color": "着工遅れの帯の色",
+    "start_delay_cap": "着工遅れの日数の上限",
+    "start_delay_propose": "仕切り直しの提案",
     "ratio_limit_upper": "相対比率の上限",
     "ratio_limit_lower": "相対比率の下限",
 }
@@ -802,6 +804,8 @@ def merge_projects(
         start_delay_style=settings["start_delay_style"],
         start_delay_grace=settings["start_delay_grace"],
         start_delay_color=settings["start_delay_color"],
+        start_delay_cap=settings["start_delay_cap"],
+        start_delay_propose=settings["start_delay_propose"],
         ratio_limit_upper=settings["ratio_limit_upper"],
         ratio_limit_lower=settings["ratio_limit_lower"],
         members=built_members,

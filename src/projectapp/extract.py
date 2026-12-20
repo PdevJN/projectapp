@@ -160,6 +160,8 @@ def extract(project: Project, ids: Collection[str], name: str) -> Extraction:
         start_delay_style=project.start_delay_style,
         start_delay_grace=project.start_delay_grace,
         start_delay_color=project.start_delay_color,
+        start_delay_cap=project.start_delay_cap,
+        start_delay_propose=project.start_delay_propose,
         ratio_limit_upper=project.ratio_limit_upper,
         ratio_limit_lower=project.ratio_limit_lower,
         history=[deepcopy(e) for e in project.history if e.task in moved],

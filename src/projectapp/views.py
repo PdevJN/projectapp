@@ -363,6 +363,7 @@ from projectapp.theme_dialog import (
 from projectapp.urls import TemplateEdit, apply_template_edit, count_usage
 from projectapp.ratios import ParameterEdit, apply_parameter_edit, impact_lines
 from projectapp.reassign import limit_reviews
+from projectapp.start_delay import reschedule_day
 from projectapp.timeline import (
     Schedule,
     build_columns,
@@ -702,6 +703,7 @@ class MainView:
                 decompose_task=self.decompose_task,
                 bulk_edit=self.bulk_edit,
                 search_references=self.open_reference_search,
+                reschedule_task=self.reschedule_task,
                 bulk_delete=self.confirm_bulk_delete,
                 extract_tasks=self.extract_tasks,
                 copy_task=self.copy_task_below,
@@ -2839,6 +2841,8 @@ class MainView:
         self.project.start_delay_style = settings.style
         self.project.start_delay_grace = settings.grace
         self.project.start_delay_color = settings.color
+        self.project.start_delay_cap = settings.cap
+        self.project.start_delay_propose = settings.propose
         self.after_edit()
 
     def apply_ratio_limits(self, limits: RatioLimits) -> None:
@@ -4011,6 +4015,41 @@ class MainView:
             return
         self.after_edit()
         self.warn_overallocation(task)
+
+    def reschedule_task(self, task_id: str) -> None:
+        """着工遅れの仕切り直し(要望 166)。開始予定を今日(か次の稼働日)へ、完了予定も同じ日数ずらす。確認してから動かす。"""
+        task = self.project.task_map().get(task_id)
+        if task is None or task.planned_start is None:
+            return
+        shown = Schedule(self.project, self.holidays).start(task)
+        if shown is None:
+            return
+        day = reschedule_day(
+            task, self.project, self.holidays, shown.date(), clock.today()
+        )
+        days = (day - shown.date()).days
+        if days <= 0:
+            ui.notify("開始予定はすでに今日以降です")
+            return
+        detail = f"完了予定も同じ日数({days}日)ずらします。締切は動かしません。後続のタスクは、このタスクに合わせて押し出されます。"
+        if self.project.baseline is not None:
+            detail += "元の計画はベースラインに残ります。"
+
+        def apply() -> None:
+            if self.project.task_map().get(task_id) is not task:
+                return  # 確認のあいだに消えた・入れ替わった
+            if not arrange.shift_task(task, days, shown):
+                ui.notify("日付の範囲を超えるため動かせません", type="warning")
+                return
+            self.after_edit()
+            self.warn_overallocation(task)
+
+        open_confirm_dialog(
+            f"「{task.name}」の開始予定を {shown:%m/%d} → {day:%m/%d} に移しますか?",
+            apply,
+            detail=detail,
+            confirm_label="仕切り直す",
+        )
 
     def tasks_in(self, path: SectionPath) -> list[Task]:
         """セクション(パス)のタスク一覧。root は (): セクションに属さないタスク。"""

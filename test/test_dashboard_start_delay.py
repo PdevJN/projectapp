@@ -214,3 +214,12 @@ def test_start_delay_rows_carry_the_task_id_only_for_the_open_project() -> None:
     child_task.id = "child-id"
     [referenced] = with_child(parent_of(), child_of(child_task))
     assert referenced.task_id == ""  # 参照先のタスクはアサイン画面の対象外(要望 168)
+
+
+def test_a_delay_over_the_cap_is_marked_capped() -> None:
+    """要望 166: 上限を超えた日数は上限で止め、`capped`を立てる(一覧の表示は`10+日`)。"""
+    old = task("a", start=datetime(2026, 8, 3, 9))
+    [row] = rows(project_of(old, start_delay_cap=10))
+    assert (row.days, row.capped) == (10, True)
+    [plain] = rows(project_of(old))
+    assert plain.capped is False and plain.days > 10

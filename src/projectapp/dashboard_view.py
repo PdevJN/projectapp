@@ -13,6 +13,7 @@ from projectapp import clock
 from projectapp.avatar import avatar, avatar_html
 from projectapp.burndown_chart import chart_svg
 from projectapp.start_delay import DelayKind
+from projectapp.start_delay import days_text as delay_days_text
 from projectapp.dashboard import (
     UNASSIGNED,
     Backlog,
@@ -1224,7 +1225,7 @@ class DashboardView:
                     line, row.task_id, f"dashboard-start-delay-assign-{index}"
                 )
                 kind = "未着手" if row.kind is DelayKind.UNSTARTED else "停止"
-                ui.label(f"{kind} +{row.days}日").style(
+                ui.label(f"{kind} +{delay_days_text(row.days, row.capped)}日").style(
                     f"color: {progress.start_delay_color}; flex: 0 0 auto"
                 ).mark(f"dashboard-start-delay-kind-{index}")
                 ui.label(row.name).classes("col ellipsis").mark(

@@ -10,7 +10,7 @@ from enum import StrEnum
 
 from projectapp import clock
 
-FORMAT_VERSION = 26  # プロジェクトファイルの形式のバージョン。キーのない古いファイルは 1 として読む(2: メンバーとセクションの id、担当者はメンバー id で指す。3: カテゴリ、タスクは category_id で指す。4: イベント。5: タスクの進捗度。6: まとめ〔種別と子の id〕。7: メンバーのアイコン。8: 稼働日の上書き。9: タスクのパラメータ。10: タスクの週ごとの担当〔weekly_crew〕。11: プロジェクト参照〔reference_mode・ref_project・ref_snapshot〕。12: PlantUML の通知の設定〔plantuml_overload_notice〕。13: 相対比率の上限・下限〔ratio_limit_upper・ratio_limit_lower〕。14: 稼働日のメモ〔work_days[].note〕。15: イベントの休み〔events[].closed〕。16: メンバーの丸め対象外〔members[].ratio_unclamped〕。17: チーム〔teams・members[].teams〕。18: イベントの色に #rrggbb を許す)。19: メンバーの警告の件数の閾値 warning_limit、20: タスクの追加工数 extra_efforts、21: 変更履歴 history・history_since、22: 日ごとの担当 daily_crew、23: 実績の時刻の省略 actual_time_optional、24: 着工遅れの設定 start_delay_enabled・start_delay_style・start_delay_grace・start_delay_color、25: ベースライン baseline、26: スナップショットの着工遅れ ref_snapshot.start_delays
+FORMAT_VERSION = 27  # プロジェクトファイルの形式のバージョン。キーのない古いファイルは 1 として読む(2: メンバーとセクションの id、担当者はメンバー id で指す。3: カテゴリ、タスクは category_id で指す。4: イベント。5: タスクの進捗度。6: まとめ〔種別と子の id〕。7: メンバーのアイコン。8: 稼働日の上書き。9: タスクのパラメータ。10: タスクの週ごとの担当〔weekly_crew〕。11: プロジェクト参照〔reference_mode・ref_project・ref_snapshot〕。12: PlantUML の通知の設定〔plantuml_overload_notice〕。13: 相対比率の上限・下限〔ratio_limit_upper・ratio_limit_lower〕。14: 稼働日のメモ〔work_days[].note〕。15: イベントの休み〔events[].closed〕。16: メンバーの丸め対象外〔members[].ratio_unclamped〕。17: チーム〔teams・members[].teams〕。18: イベントの色に #rrggbb を許す)。19: メンバーの警告の件数の閾値 warning_limit、20: タスクの追加工数 extra_efforts、21: 変更履歴 history・history_since、22: 日ごとの担当 daily_crew、23: 実績の時刻の省略 actual_time_optional、24: 着工遅れの設定 start_delay_enabled・start_delay_style・start_delay_grace・start_delay_color、25: ベースライン baseline、26: スナップショットの着工遅れ ref_snapshot.start_delays、27: 着工遅れの日数の上限と仕切り直しの提案 start_delay_cap・start_delay_propose・ref_snapshot.start_delays[].capped
 DEFAULT_DAILY_HOURS = 6.5
 DEFAULT_WORK_START = time(9, 0)
 DEFAULT_COLOR = "#4c8bf5"
@@ -306,8 +306,9 @@ class RefStartDelay:
     """参照先で今も続いている着工遅れ 1 件(要望 167)。スナップショットにも保存する。"""
 
     kind: DelayKind  # UNSTARTED か STOP(続いている着工遅れは、この 2 つだけ)
-    days: int  # 稼働日数
+    days: int  # 稼働日数(上限を超えたときは上限の値)
     task: str  # 参照先のタスク名
+    capped: bool = False  # 日数の上限を超えたか(要望 166)。表示は`n+日`
 
 
 @dataclass(frozen=True)
@@ -445,6 +446,10 @@ class RatioLimits:
 
 
 MAX_START_DELAY_GRACE = 30  # 着工遅れの猶予日数の上限
+MIN_START_DELAY_CAP, MAX_START_DELAY_CAP = (
+    10,
+    365,
+)  # 着工遅れの日数の上限に指定できる範囲(要望 166。0 は上限なし)
 DEFAULT_START_DELAY_COLOR = (
     "#7e57c2"  # 着工遅れの帯の既定の色(赤・黄・状態の色と区別できる紫)
 )
@@ -464,6 +469,8 @@ class StartDelaySettings:
     style: StartDelayStyle = StartDelayStyle.BOTH
     grace: int = 0  # 遅れの稼働日数がこの値を超えたときだけ、遅れとする
     color: str = DEFAULT_START_DELAY_COLOR  # 帯の色(#rrggbb)
+    cap: int = 0  # 日数の上限(稼働日。0 は上限なし。要望 166)
+    propose: bool = True  # 上限を超えた未着手に、仕切り直しを提案するか(要望 166)
 
 
 @dataclass(frozen=True)
@@ -516,6 +523,8 @@ class Project:
     )  # 帯とチップ・帯だけ・チップだけ
     start_delay_grace: int = 0  # 猶予日数(0〜30)
     start_delay_color: str = DEFAULT_START_DELAY_COLOR  # 帯の色(#rrggbb)
+    start_delay_cap: int = 0  # 日数の上限(0 は上限なし、10〜365。要望 166)
+    start_delay_propose: bool = True  # 上限を超えた未着手に仕切り直しを提案するか
     ratio_limit_upper: float | None = (
         None  # 相対比率の上限(150% は 1.5)。None は設定なし(50〜150%)
     )
@@ -537,6 +546,8 @@ class Project:
             self.start_delay_style,
             self.start_delay_grace,
             self.start_delay_color,
+            self.start_delay_cap,
+            self.start_delay_propose,
         )
 
     def all_tasks(self) -> list[Task]:

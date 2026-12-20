@@ -73,8 +73,14 @@ class StartDelay:
     kind: DelayKind
     since: datetime  # 帯の始まり
     until: datetime  # 帯の終わり
-    days: int  # 稼働日数
+    days: int  # 稼働日数(上限を超えたときは上限の値)
     ongoing: bool = False  # until が今(まだ続いている)か
+    capped: bool = False  # 日数の上限を超えたか(要望 166)。表示は`n+日`
+
+
+def days_text(days: int, capped: bool) -> str:
+    """日数の表記。上限を超えたものは`365+`。"""
+    return f"{days}+" if capped else str(days)
 
 
 def workday_rule(
@@ -100,8 +106,10 @@ def missed_workdays(
     *,
     include_first: bool,
     include_last: bool,
+    limit: int = 0,
 ) -> int:
-    """first から last までの稼働日の数。端の日を数えるかは引数で決める。last が first より前なら 0。"""
+    """first から last までの稼働日の数。端の日を数えるかは引数で決める。last が first より前なら 0。
+    limit(1 以上)があれば、limit を超えた時点で数えるのをやめ、limit + 1 を返す(要望 166)。"""
     if last < first:
         return 0
     total = 0
@@ -112,6 +120,8 @@ def missed_workdays(
         )
         if not edge and is_open(current):
             total += 1
+            if limit and total > limit:
+                return total
         current += timedelta(days=1)
     return total
 
@@ -131,56 +141,68 @@ def start_delays(
     if planned is None:
         return []
     grace = project.start_delay_grace
+    cap = project.start_delay_cap
     is_open = workday_rule(task, project, holidays, planned.date())
     found: list[StartDelay] = []
+
+    def count(first: date, last: date, include_first: bool) -> int:
+        return missed_workdays(
+            first,
+            last,
+            is_open,
+            include_first=include_first,
+            include_last=False,
+            limit=max(cap, grace)
+            if cap
+            else 0,  # 猶予が上限より大きくても、猶予との比較は正しく
+        )
+
+    def add(
+        kind: DelayKind, since: datetime, until: datetime, days: int, ongoing: bool
+    ) -> None:
+        if days <= grace:
+            return
+        capped = bool(cap) and days > cap
+        found.append(
+            StartDelay(kind, since, until, cap if capped else days, ongoing, capped)
+        )
+
     actuals = task.actuals
     if actuals:
         began = min(
             a.start for a in actuals
         )  # 手で編集したファイルは逆順もありうるので、一番早い開始
-        days = missed_workdays(
-            planned.date(),
-            began.date(),
-            is_open,
-            include_first=True,
-            include_last=False,
+        add(
+            DelayKind.START,
+            planned,
+            began,
+            count(planned.date(), began.date(), True),
+            False,
         )
-        if days > grace:
-            found.append(StartDelay(DelayKind.START, planned, began, days))
     elif task.status is Status.NOT_STARTED:
-        days = missed_workdays(
-            planned.date(),
-            now.date(),
-            is_open,
-            include_first=True,
-            include_last=False,
+        add(
+            DelayKind.UNSTARTED,
+            planned,
+            now,
+            count(planned.date(), now.date(), True),
+            True,
         )
-        if days > grace:
-            found.append(StartDelay(DelayKind.UNSTARTED, planned, now, days, True))
     for before, after in zip(actuals, actuals[1:]):
         if before.end is None or after.start <= before.end:
             continue  # 進行中の区間の後ろ・重なり・逆順(手で編集したファイル)は、停止にしない
-        days = missed_workdays(
-            before.end.date(),
-            after.start.date(),
-            is_open,
-            include_first=False,
-            include_last=False,
+        add(
+            DelayKind.STOP,
+            before.end,
+            after.start,
+            count(before.end.date(), after.start.date(), False),
+            False,
         )
-        if days > grace:
-            found.append(StartDelay(DelayKind.STOP, before.end, after.start, days))
     if actuals and task.status is Status.PAUSED and actuals[-1].end is not None:
         ended = actuals[-1].end
         if now > ended:
-            days = missed_workdays(
-                ended.date(),
-                now.date(),
-                is_open,
-                include_first=False,
-                include_last=False,
+            add(
+                DelayKind.STOP, ended, now, count(ended.date(), now.date(), False), True
             )
-            if days > grace:
-                found.append(StartDelay(DelayKind.STOP, ended, now, days, True))
     return found
 
 
@@ -197,7 +219,7 @@ def chip_texts(delays: list[StartDelay]) -> list[tuple[DelayKind, str, str]]:
             chips.append(
                 (
                     delay.kind,
-                    f"着工 +{delay.days}日",
+                    f"着工 +{days_text(delay.days, delay.capped)}日",
                     f"予定の開始 {delay.since.strftime('%m/%d')} → 着工 {_moment(delay.until)}",
                 )
             )
@@ -205,18 +227,17 @@ def chip_texts(delays: list[StartDelay]) -> list[tuple[DelayKind, str, str]]:
             chips.append(
                 (
                     delay.kind,
-                    f"未着手 +{delay.days}日",
+                    f"未着手 +{days_text(delay.days, delay.capped)}日",
                     f"予定の開始 {delay.since.strftime('%m/%d')} を過ぎても着手していません",
                 )
             )
     if stops:
         lines = [
-            f"{_moment(s.since)} 〜 {'(今)' if s.ongoing else _moment(s.until)}({s.days}日)"
+            f"{_moment(s.since)} 〜 {'(今)' if s.ongoing else _moment(s.until)}({days_text(s.days, s.capped)}日)"
             for s in stops
         ]
-        chips.append(
-            (DelayKind.STOP, f"停止 +{sum(s.days for s in stops)}日", "\n".join(lines))
-        )
+        total = days_text(sum(s.days for s in stops), any(s.capped for s in stops))
+        chips.append((DelayKind.STOP, f"停止 +{total}日", "\n".join(lines)))
     return chips
 
 
@@ -232,9 +253,49 @@ def reference_delay_tip(delays: Sequence[RefStartDelay]) -> str:
         if (count := sum(1 for d in delays if d.kind is kind))
     )
     lines = [breakdown] + [
-        f"{DELAY_LABELS.get(d.kind, d.kind.value)} +{d.days}日 {d.task}"
+        f"{DELAY_LABELS.get(d.kind, d.kind.value)} +{days_text(d.days, d.capped)}日 {d.task}"
         for d in delays[:REFERENCE_TIP_ROWS]
     ]
     if len(delays) > REFERENCE_TIP_ROWS:
         lines.append(f"ほか {len(delays) - REFERENCE_TIP_ROWS} 件")
     return "\n".join(lines)
+
+
+RESCHEDULE_LOOKAHEAD = 366  # 次の稼働日を探す日数の上限
+
+
+def reschedule_target(
+    project: Project,
+    holidays: dict[date, str],
+    schedule: Schedule,
+    now: datetime,
+) -> tuple[Task, StartDelay] | None:
+    """仕切り直しを提案するタスク(要望 166)。日数の上限を超えた未着手のうち、予定の開始が最も早い 1 件
+    (同じなら`all_tasks`の順で先)。表示オフ・上限なし・提案オフ・該当なしは None。"""
+    if (
+        not project.start_delay_enabled
+        or not project.start_delay_cap
+        or not project.start_delay_propose
+    ):
+        return None
+    best: tuple[Task, StartDelay] | None = None
+    for task in project.all_tasks():
+        if task.kind is not TaskKind.NORMAL or task.status is not Status.NOT_STARTED:
+            continue
+        for delay in start_delays(task, project, holidays, schedule, now):
+            if delay.kind is DelayKind.UNSTARTED and delay.capped:
+                if best is None or delay.since < best[1].since:
+                    best = (task, delay)
+    return best
+
+
+def reschedule_day(
+    task: Task, project: Project, holidays: dict[date, str], start: date, today: date
+) -> date:
+    """仕切り直しの新しい開始日。今日がこのタスクの稼働日なら今日、でなければ次の稼働日(見つからなければ今日)。"""
+    is_open = workday_rule(task, project, holidays, start)
+    for offset in range(RESCHEDULE_LOOKAHEAD):
+        day = today + timedelta(days=offset)
+        if is_open(day):
+            return day
+    return today

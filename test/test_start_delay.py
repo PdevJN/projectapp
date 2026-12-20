@@ -21,6 +21,8 @@ from projectapp.start_delay import (
     StartDelay,
     chip_texts,
     missed_workdays,
+    reschedule_day,
+    reschedule_target,
     start_delays,
 )
 from projectapp.timeline import Schedule, is_workday
@@ -355,3 +357,139 @@ def test_the_chip_text_contrasts_with_the_color(color: str, text: str) -> None:
 
     assert chip_text_color(color) == text
     assert f"color: {text};" in chip_style(color)
+
+
+# --- 日数の上限と仕切り直しの提案(要望 166) ---
+
+
+def capped_project(*tasks: Task, cap: int = 10, **settings: object) -> Project:
+    return Project(
+        "p",
+        start_delay_cap=cap,
+        sections=[Section("s", list(tasks))],
+        **settings,  # type: ignore[arg-type]
+    )
+
+
+def capped_delays(task: Task, project: Project, now: datetime) -> list[StartDelay]:
+    return start_delays(task, project, NO_HOLIDAYS, Schedule(project, NO_HOLIDAYS), now)
+
+
+def test_missed_workdays_stops_counting_past_the_limit() -> None:
+    rule = open_rule(NO_HOLIDAYS)
+    first, last = date(2020, 1, 1), date(2026, 1, 1)
+    full = missed_workdays(first, last, rule, include_first=True, include_last=False)
+    assert full > 1000
+    assert (
+        missed_workdays(
+            first, last, rule, include_first=True, include_last=False, limit=10
+        )
+        == 11
+    )
+    # 上限に届かなければ、そのままの数
+    assert (
+        missed_workdays(
+            first, last, rule, include_first=True, include_last=False, limit=5000
+        )
+        == full
+    )
+
+
+def test_a_delay_over_the_cap_is_marked_and_shown_with_a_plus() -> None:
+    late = task(day(-30))  # 未着手のまま 30 日前(稼働日 20 日)
+    project = capped_project(late)
+    [found] = capped_delays(late, project, day(0))
+    assert (found.days, found.capped) == (10, True)
+    assert chip_texts([found])[0][1] == "未着手 +10+日"
+
+
+def test_a_delay_within_the_cap_is_counted_as_before() -> None:
+    late = task(day(-3))  # 10/2(金)から 10/5(月): 1 稼働日
+    project = capped_project(late)
+    [found] = capped_delays(late, project, day(0))
+    assert found.capped is False
+    assert found.days == delays(late, day(0))[0].days
+
+
+def test_no_cap_counts_every_day() -> None:
+    late = task(day(-30))
+    [found] = capped_delays(late, capped_project(late, cap=0), day(0))
+    assert found.capped is False
+    assert found.days == 20  # 9/5(土)〜10/2(金)の稼働日
+
+
+def test_a_grace_above_the_cap_still_hides_and_shows_correctly() -> None:
+    """猶予(30)が上限(10)より大きくても、猶予との比較は本当の日数で行い、表示は上限で止める。"""
+    short = task(day(-14))  # 10 稼働日: 猶予内
+    long = task(day(-60))  # 42 稼働日: 猶予を超える
+    project = capped_project(short, long, start_delay_grace=30)
+    assert capped_delays(short, project, day(0)) == []
+    [found] = capped_delays(long, project, day(0))
+    assert (found.days, found.capped) == (10, True)
+
+
+def test_stopped_chips_add_a_plus_when_any_stop_is_capped() -> None:
+    paused = task(
+        day(-40),
+        Actual(day(-40), day(-40, 12)),
+        status=Status.PAUSED,
+    )
+    project = capped_project(paused)
+    found = capped_delays(paused, project, day(0))
+    assert [d.kind for d in found] == [DelayKind.STOP]
+    assert chip_texts(found)[0][1] == "停止 +10+日"
+
+
+def test_the_reschedule_target_is_the_oldest_capped_unstarted_task() -> None:
+    newer = Task("新しい", planned_start=day(-30))
+    older = Task("古い", planned_start=day(-60))
+    short = Task("短い", planned_start=day(-2))  # 上限内
+    began = Task(
+        "着工済み",
+        planned_start=day(-90),
+        status=Status.PAUSED,
+        actuals=[Actual(day(-50), day(-50, 12))],
+    )
+    project = capped_project(newer, older, short, began)
+    found = reschedule_target(
+        project, NO_HOLIDAYS, Schedule(project, NO_HOLIDAYS), day(0)
+    )
+    assert found is not None and found[0] is older
+
+
+def test_a_tie_goes_to_the_upper_row() -> None:
+    first = Task("上", planned_start=day(-30))
+    second = Task("下", planned_start=day(-30))
+    project = capped_project(first, second)
+    found = reschedule_target(
+        project, NO_HOLIDAYS, Schedule(project, NO_HOLIDAYS), day(0)
+    )
+    assert found is not None and found[0] is first
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"cap": 0},
+        {"start_delay_propose": False},
+        {"start_delay_enabled": False},
+    ],
+)
+def test_no_reschedule_is_proposed_when_it_is_off(settings: dict) -> None:
+    project = capped_project(Task("古い", planned_start=day(-60)), **settings)
+    schedule = Schedule(project, NO_HOLIDAYS)
+    assert reschedule_target(project, NO_HOLIDAYS, schedule, day(0)) is None
+
+
+def test_the_reschedule_day_skips_to_the_next_workday() -> None:
+    plain = Task("設計", planned_start=day(-60))
+    project = capped_project(plain)
+    sat = day(5).date()
+    assert (
+        reschedule_day(plain, project, NO_HOLIDAYS, day(-60).date(), sat)
+        == day(7).date()
+    )  # 土 → 月
+    assert (
+        reschedule_day(plain, project, NO_HOLIDAYS, day(-60).date(), day(1).date())
+        == day(1).date()
+    )
