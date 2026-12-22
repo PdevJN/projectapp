@@ -90,7 +90,9 @@ SHORTCUTS: tuple[Shortcut, ...] = (
         any_shift=True,
     ),
     Shortcut("-", "zoom_out", "画面を縮小", ctrl=True, always=True),
-    Shortcut("0", "zoom_reset", "画面の大きさを 100% に戻す", ctrl=True, always=True),
+    Shortcut(
+        "0", "zoom_reset", "画面の大きさを既定の倍率に戻す", ctrl=True, always=True
+    ),
     Shortcut(
         "escape",
         "escape",

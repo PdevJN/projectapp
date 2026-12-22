@@ -108,7 +108,7 @@ def test_help_lists_the_zoom_keys():
     entries = help_entries()
     assert ("Ctrl/Cmd++", "画面を拡大(=・; でも可)") in entries
     assert ("Ctrl/Cmd+-", "画面を縮小") in entries
-    assert ("Ctrl/Cmd+0", "画面の大きさを 100% に戻す") in entries
+    assert ("Ctrl/Cmd+0", "画面の大きさを既定の倍率に戻す") in entries
 
 
 def test_help_lists_every_shortcut_once_with_its_description():
