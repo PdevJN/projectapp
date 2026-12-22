@@ -185,15 +185,17 @@ def test_the_zoom_constants() -> None:
         DEFAULT_ZOOM_PERCENT,
         MAX_ZOOM_PERCENT,
         MIN_ZOOM_PERCENT,
+        NO_ZOOM_PERCENT,
         ZOOM_STEP_PERCENT,
     )
 
     assert (
         MIN_ZOOM_PERCENT,
         DEFAULT_ZOOM_PERCENT,
+        NO_ZOOM_PERCENT,
         MAX_ZOOM_PERCENT,
         ZOOM_STEP_PERCENT,
-    ) == (70, 100, 200, 10)
+    ) == (70, 70, 100, 200, 10)
 
 
 @pytest.mark.parametrize(
@@ -207,8 +209,8 @@ def test_the_zoom_constants() -> None:
         (75, -1, 70),
         (105, 1, 110),  # 刻みからずれた値は、次の刻みへそろえる
         (105, -1, 100),
-        (100, 0, 100),  # 0 は、既定へ戻す
-        (150, 0, 100),
+        (100, 0, 70),  # 0 は、既定へ戻す
+        (150, 0, 70),
     ],
 )
 def test_step_zoom_moves_by_the_step_and_stays_in_range(
@@ -217,6 +219,13 @@ def test_step_zoom_moves_by_the_step_and_stays_in_range(
     from projectapp.config import step_zoom
 
     assert step_zoom(current, direction) == expected
+
+
+def test_step_zoom_zero_goes_to_the_given_default() -> None:
+    from projectapp.config import step_zoom
+
+    assert step_zoom(150, 0, 90) == 90
+    assert step_zoom(150, 1, 90) == 160  # 0 以外は既定に関係しない
 
 
 @pytest.mark.parametrize(
@@ -244,7 +253,7 @@ def test_parse_zoom_accepts_numbers_and_clamps(
 def test_load_zoom_defaults_and_round_trips_keeping_other_keys(tmp_path: Path) -> None:
     from projectapp.config import load_zoom, save_zoom
 
-    assert load_zoom(tmp_path) == 100
+    assert load_zoom(tmp_path) == 70
     (tmp_path / "config.json").write_text(
         json.dumps({"theme": "dark", "name_width": 300}), encoding="utf-8"
     )
@@ -261,7 +270,41 @@ def test_load_zoom_ignores_a_broken_value(tmp_path: Path) -> None:
     from projectapp.config import load_zoom
 
     (tmp_path / "config.json").write_text(json.dumps({"zoom": "big"}), encoding="utf-8")
-    assert load_zoom(tmp_path) == 100
+    assert load_zoom(tmp_path) == 70
+
+
+def test_the_default_zoom_defaults_to_70_and_round_trips(tmp_path: Path) -> None:
+    from projectapp.config import load_default_zoom, save_default_zoom
+
+    assert load_default_zoom(tmp_path) == 70
+    save_default_zoom(120, tmp_path)
+    assert load_default_zoom(tmp_path) == 120
+    assert json.loads((tmp_path / "config.json").read_text(encoding="utf-8")) == {
+        "default_zoom": 120
+    }
+
+
+@pytest.mark.parametrize(("value", "expected"), [("big", 70), (True, 70), (500, 200)])
+def test_the_default_zoom_ignores_or_clamps_a_broken_value(
+    tmp_path: Path, value: object, expected: int
+) -> None:
+    from projectapp.config import load_default_zoom
+
+    (tmp_path / "config.json").write_text(
+        json.dumps({"default_zoom": value}), encoding="utf-8"
+    )
+    assert load_default_zoom(tmp_path) == expected
+
+
+def test_load_zoom_uses_the_default_zoom_only_without_a_saved_zoom(
+    tmp_path: Path,
+) -> None:
+    from projectapp.config import load_zoom, save_default_zoom, save_zoom
+
+    save_default_zoom(90, tmp_path)
+    assert load_zoom(tmp_path) == 90
+    save_zoom(130, tmp_path)
+    assert load_zoom(tmp_path) == 130  # 保存した倍率は変えない
 
 
 def test_the_task_sections_default_to_none(tmp_path: Path) -> None:

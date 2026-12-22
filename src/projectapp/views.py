@@ -37,7 +37,7 @@ from projectapp.linkgraph import drop_task_links, link_options
 from projectapp.summary import children_of
 from projectapp.calendar import refresh_holidays as download_holidays
 from projectapp.config import (
-    DEFAULT_ZOOM_PERCENT,
+    NO_ZOOM_PERCENT,
     THEMES,
     check_project_dir,
     load_custom_theme,
@@ -56,6 +56,7 @@ from projectapp.config import (
     load_width_factor,
     load_task_sections,
     load_theme,
+    load_default_zoom,
     load_zoom,
     save_csv_profile_last,
     save_csv_profiles,
@@ -75,6 +76,7 @@ from projectapp.config import (
     save_project_dir,
     save_task_sections,
     save_theme,
+    save_default_zoom,
     save_zoom,
     step_zoom,
 )
@@ -353,12 +355,9 @@ from projectapp.theme import (
     warning_color_js,
 )
 from projectapp.theme_dialog import open_theme_dialog as show_theme_dialog
+from projectapp.global_settings_dialog import GlobalSettings
 from projectapp.global_settings_dialog import (
     open_global_settings_dialog as show_global_settings_dialog,
-)
-from projectapp.theme_dialog import open_today_color_dialog as show_today_color_dialog
-from projectapp.theme_dialog import (
-    open_warning_color_dialog as show_warning_color_dialog,
 )
 from projectapp.urls import TemplateEdit, apply_template_edit, count_usage
 from projectapp.ratios import ParameterEdit, apply_parameter_edit, impact_lines
@@ -384,8 +383,6 @@ THEME_LABELS = {
     "custom": "カスタム",
 }
 CUSTOM_COLORS_LABEL = "カスタムの色…"
-TODAY_COLOR_LABEL = "今日の線の色…"
-WARNING_COLOR_LABEL = "警告の色…"
 THEME_ICONS = {
     "auto": "brightness_auto",
     "light": "light_mode",
@@ -597,6 +594,10 @@ class MainView:
         )
         self.saving = False
         self.zoom = load_zoom(base_dir)  # 画面全体の倍率(%)。全プロジェクト共通
+        self.default_zoom = load_default_zoom(base_dir)  # Ctrl/Cmd+0 で戻る倍率
+        self.settings_zoom_slider: ui.slider | None = (
+            None  # 全体の設定を開いている間の、今の倍率のスライダー
+        )
         self.task_sections = load_task_sections(
             base_dir
         )  # タスクのダイアログで開いている節。全プロジェクト共通
@@ -859,54 +860,83 @@ class MainView:
             ui.notify("分割の位置を保存できませんでした", type="warning")
 
     def open_global_settings(self) -> None:
-        """全体の設定のダイアログ。動かすとすぐ反映し、キャンセルで元の割合・分割の位置に戻す。"""
+        """全体の設定のダイアログ。動かすとすぐ反映し、キャンセルで元の倍率・色・割合・分割の位置に戻す。"""
         before_ratio = self.open_ratio
+        before_zoom = self.zoom
         splitter = self.gantt.splitter
         before_split = round(splitter.value) if splitter is not None else 100
 
-        def preview(value: int) -> None:
-            self.gantt.open_ratio = value
-            if self.gantt.bottom_open and self.gantt.splitter is not None:
+        def set_split(value: int) -> None:
+            if self.gantt.splitter is not None:
                 self.gantt.syncing_split = True  # 試しの値は保存しない
                 try:
                     self.gantt.splitter.set_value(value)
                 finally:
                     self.gantt.syncing_split = False
 
-        def cancel() -> None:
-            self.gantt.open_ratio = before_ratio
-            if self.gantt.splitter is not None:
-                self.gantt.syncing_split = True
-                try:
-                    self.gantt.splitter.set_value(before_split)
-                finally:
-                    self.gantt.syncing_split = False
+        def preview(values: GlobalSettings) -> None:
+            if values.zoom != self.zoom and not self.saving:
+                self.show_zoom(values.zoom)
+            self.run_js(today_color_js(values.today_color))
+            self.run_js(warning_color_js(values.warning_color))
+            self.gantt.open_ratio = values.open_ratio
+            if self.gantt.bottom_open:
+                set_split(values.open_ratio)
 
-        show_global_settings_dialog(
-            self.open_ratio,
-            self.history_keep,
-            self.fiscal_start_month,
+        def cancel() -> None:
+            self.settings_zoom_slider = None
+            if self.zoom != before_zoom:
+                self.show_zoom(before_zoom)
+            self.run_js(today_color_js(self.today_color))
+            self.run_js(warning_color_js(self.warning_color))
+            self.gantt.open_ratio = before_ratio
+            set_split(before_split)
+
+        self.settings_zoom_slider = show_global_settings_dialog(
+            GlobalSettings(
+                zoom=self.zoom,
+                default_zoom=self.default_zoom,
+                today_color=self.today_color,
+                warning_color=self.warning_color,
+                open_ratio=self.open_ratio,
+                keep=self.history_keep,
+                fiscal_month=self.fiscal_start_month,
+            ),
             preview,
             self.apply_global_settings,
             cancel,
         )
 
-    def apply_global_settings(
-        self, ratio: int, keep: HistoryKeep, fiscal_month: int
-    ) -> bool:
-        """開くときの割合・履歴の残し方・会計年度の開始月を保存する。範囲外は範囲に収める。失敗したら通知して False。"""
+    def apply_global_settings(self, values: GlobalSettings) -> bool:
+        """全体の設定を保存する。範囲外は範囲に収める。失敗したら通知して False(ダイアログは閉じない)。"""
         keep = parse_history_keep(
-            {"history_detail_days": keep.days, "history_max_events": keep.max_events}
+            {
+                "history_detail_days": values.keep.days,
+                "history_max_events": values.keep.max_events,
+            }
         )
-        if not self.apply_open_ratio(ratio):
-            return False
         try:
+            save_zoom(values.zoom, self.base_dir)
+            save_default_zoom(values.default_zoom, self.base_dir)
+            save_today_color(values.today_color, self.base_dir)
+            save_warning_color(values.warning_color, self.base_dir)
             save_history_keep(keep, self.base_dir)
-            save_fiscal_start_month(fiscal_month, self.base_dir)
+            save_fiscal_start_month(values.fiscal_month, self.base_dir)
         except OSError:
             ui.notify("全体の設定を保存できませんでした", type="warning")
             return False
+        if not self.apply_open_ratio(values.open_ratio):
+            return False
+        self.settings_zoom_slider = None
+        if values.zoom != self.zoom:
+            self.show_zoom(values.zoom)
+        self.default_zoom = values.default_zoom
+        self.today_color = values.today_color
+        self.warning_color = values.warning_color
+        self.run_js(today_color_js(values.today_color))
+        self.run_js(warning_color_js(values.warning_color))
         self.history_keep = keep
+        fiscal_month = values.fiscal_month
         if fiscal_month != self.fiscal_start_month:
             self.fiscal_start_month = fiscal_month
             self.gantt.fiscal_start_month = fiscal_month
@@ -931,46 +961,6 @@ class MainView:
         ):  # 開いている位置も、次回の起動で復元されるよう保存する
             self.gantt.main_split = value
             self.set_main_split(value)
-        return True
-
-    def open_today_color_dialog(self) -> None:
-        """今日の線の色のダイアログ。色を変えると画面に反映し(プレビュー)、キャンセルで保存済みの色に戻す。"""
-        show_today_color_dialog(
-            self.today_color,
-            lambda color: self.run_js(today_color_js(color)),
-            self.apply_today_color,
-            lambda: self.run_js(today_color_js(self.today_color)),
-        )
-
-    def apply_today_color(self, color: str | None) -> bool:
-        """今日の線の色を保存する。失敗したら通知して False(保存済みの色は変えない)。"""
-        try:
-            save_today_color(color, self.base_dir)
-        except OSError:
-            ui.notify("今日の線の色を保存できませんでした", type="warning")
-            return False
-        self.today_color = color
-        self.run_js(today_color_js(color))
-        return True
-
-    def open_warning_color_dialog(self) -> None:
-        """警告の色のダイアログ。色を変えると画面に反映し(プレビュー)、キャンセルで保存済みの色に戻す。"""
-        show_warning_color_dialog(
-            self.warning_color,
-            lambda color: self.run_js(warning_color_js(color)),
-            self.apply_warning_color,
-            lambda: self.run_js(warning_color_js(self.warning_color)),
-        )
-
-    def apply_warning_color(self, color: str | None) -> bool:
-        """警告の色を保存する。失敗したら通知して False(保存済みの色は変えない)。"""
-        try:
-            save_warning_color(color, self.base_dir)
-        except OSError:
-            ui.notify("警告の色を保存できませんでした", type="warning")
-            return False
-        self.warning_color = color
-        self.run_js(warning_color_js(color))
         return True
 
     def set_name_width(self, width: int) -> None:
@@ -1698,27 +1688,36 @@ class MainView:
         return sum(1 for task in self.project.all_tasks() if len(task.actuals) > 1)
 
     def change_zoom(self, direction: int) -> None:
-        """画面の倍率を 1 刻み変える(+1 拡大・-1 縮小・0 で 100%)。全体の設定として保存する。
-        保存できなくても、画面には反映する(通知だけ出す)。画像の書き出し中は変えない。"""
-        zoom = step_zoom(self.zoom, direction)
+        """画面の倍率を 1 刻み変える(+1 拡大・-1 縮小・0 で既定の倍率)。全体の設定として保存する。
+        保存できなくても、画面には反映する(通知だけ出す)。画像の書き出し中は変えない。
+        全体の設定を開いている間は、保存せずにスライダーへ映す(保存は`適用`、キャンセルで戻す)。"""
+        zoom = step_zoom(self.zoom, direction, self.default_zoom)
         if zoom == self.zoom or self.saving:
             return
-        self.zoom = zoom
-        self.run_js(zoom_js(zoom))
-        self.apply_select_popup()
+        self.show_zoom(zoom)
+        slider = self.settings_zoom_slider
+        if slider is not None and not slider.is_deleted:
+            slider.set_value(zoom)
+            return
         try:
             save_zoom(zoom, self.base_dir)
         except OSError:
             ui.notify("倍率を保存できませんでした", type="warning")
 
+    def show_zoom(self, zoom: int) -> None:
+        """倍率を画面に反映する(保存はしない)。"""
+        self.zoom = zoom
+        self.run_js(zoom_js(zoom))
+        self.apply_select_popup()
+
     def apply_select_popup(self) -> None:
-        """倍率が 100% でないあいだ、プルダウンの候補を専用のダイアログで出す。
+        """拡大している(100% を超える)あいだ、プルダウンの候補を専用のダイアログで出す。
 
         Quasar のメニューは、位置を `window.innerHeight` で決める。CSS の `zoom` をかけた画面では、見える範囲が
         その倍率ぶん狭いので、メニューが画面の下にはみ出し、下の候補が見えなくなる(拡大のときだけ)。
         ダイアログ形式なら位置の計算を使わない。これから作るプルダウンは `default_props` で、いま画面にあるものは
-        個別に切り替える(`default_props` はクラスに付くので、100% に戻すときは外す)。"""
-        zoomed = self.zoom != DEFAULT_ZOOM_PERCENT
+        個別に切り替える(`default_props` はクラスに付くので、100% 以下に戻すときは外す)。"""
+        zoomed = self.zoom > NO_ZOOM_PERCENT  # 縮小(既定 70%)では候補は画面に収まる
         if zoomed:
             ui.select.default_props("behavior=dialog")
         else:
@@ -5053,18 +5052,6 @@ class MainView:
                     "tune",
                     self.open_theme_dialog,
                     "theme-custom-settings",
-                )
-                self.menu_entry(
-                    TODAY_COLOR_LABEL,
-                    "event",
-                    self.open_today_color_dialog,
-                    "theme-today-color",
-                )
-                self.menu_entry(
-                    WARNING_COLOR_LABEL,
-                    "warning_amber",
-                    self.open_warning_color_dialog,
-                    "theme-warning-color",
                 )
 
     def build_help_dialog(self) -> ui.dialog:

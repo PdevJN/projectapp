@@ -26,6 +26,7 @@ from projectapp.config import (
     save_dashboard_view_last,
     save_dashboard_views,
     save_project_dir,
+    save_default_zoom,
     save_zoom,
 )
 from projectapp.dashboard_views import DEFAULT_ORDER, STANDARD_NAME, CardId, ViewSpec
@@ -4373,8 +4374,6 @@ async def test_the_menus_list_their_items_in_order(user: User, tmp_path: Path) -
         "dark_mode",
         "palette",
         "tune",
-        "event",
-        "warning_amber",
     ]
     assert menu_items(user, "file-export-items") == [
         ("担当者へ書き出し", "export-handoff"),
@@ -4390,9 +4389,7 @@ async def test_the_menus_list_their_items_in_order(user: User, tmp_path: Path) -
         ("ダーク", "theme-dark"),
         ("カスタム", "theme-custom"),
         ("カスタムの色…", "theme-custom-settings"),
-        ("今日の線の色…", "theme-today-color"),
-        ("警告の色…", "theme-warning-color"),
-    ]
+    ]  # 今日の線の色・警告の色は、全体の設定へ移した(要望 115)
 
 
 async def test_the_file_menu_separates_open_save_and_update(
@@ -5162,8 +5159,14 @@ def zoom_calls(calls: list[str]) -> list[str]:
 
 
 async def open_zoom_view(
-    user: User, tmp_path: Path, exporter: FakeExporter | None = None
+    user: User,
+    tmp_path: Path,
+    exporter: FakeExporter | None = None,
+    zoom: int | None = 100,
 ) -> tuple[MainView, list[str]]:
+    """`zoom`の倍率を保存してから開く(None は保存しない。既定の倍率で開く)。"""
+    if zoom is not None:
+        save_zoom(zoom, tmp_path)
     save_cache({}, tmp_path)
     views: list[MainView] = []
     calls: list[str] = []
@@ -5179,19 +5182,30 @@ async def open_zoom_view(
     return views[0], calls
 
 
-async def test_the_zoom_starts_at_100_percent_and_applies_it(
+async def test_the_zoom_starts_at_the_default_zoom_and_applies_it(
     user: User, tmp_path: Path
 ) -> None:
-    view, calls = await open_zoom_view(user, tmp_path)
-    assert view.zoom == 100
-    assert zoom_calls(calls) == [zoom_js(100)]
+    view, calls = await open_zoom_view(user, tmp_path, zoom=None)
+    assert view.zoom == 70  # 既定の倍率の既定値(要望 143)
+    assert zoom_calls(calls) == [zoom_js(70)]
+
+
+async def test_ctrl_0_returns_to_the_saved_default_zoom(
+    user: User, tmp_path: Path
+) -> None:
+    save_default_zoom(90, tmp_path)
+    view, _ = await open_zoom_view(user, tmp_path, zoom=None)
+    assert view.zoom == 90
+    view.on_key(key_event("=", ctrl=True))
+    view.on_key(key_event("0", ctrl=True))
+    assert (view.zoom, load_zoom(tmp_path)) == (90, 90)
 
 
 async def test_the_saved_zoom_is_restored_on_startup(
     user: User, tmp_path: Path
 ) -> None:
     save_zoom(130, tmp_path)
-    view, calls = await open_zoom_view(user, tmp_path)
+    view, calls = await open_zoom_view(user, tmp_path, zoom=None)
     assert view.zoom == 130
     assert zoom_calls(calls) == [zoom_js(130)]
 
@@ -5208,7 +5222,7 @@ async def test_ctrl_plus_and_minus_zoom_in_and_out_and_save_it(
     assert zoom_calls(calls)[-1] == zoom_js(110)
     assert load_zoom(tmp_path) == 110
     view.on_key(key_event("0", ctrl=True))
-    assert (view.zoom, load_zoom(tmp_path)) == (100, 100)
+    assert (view.zoom, load_zoom(tmp_path)) == (70, 70)  # 既定の倍率へ
 
 
 async def test_the_zoom_stops_at_the_limits(user: User, tmp_path: Path) -> None:
@@ -5267,7 +5281,7 @@ async def test_the_image_is_captured_at_100_percent_and_the_zoom_comes_back(
     calls: list[str] = []
     exporter = ZoomSpyExporter(calls)
     save_zoom(150, tmp_path)
-    view, view_calls = await open_zoom_view(user, tmp_path, exporter)
+    view, view_calls = await open_zoom_view(user, tmp_path, exporter, zoom=None)
     exporter.calls = view_calls
     view.enter_preview()
     await view.save_image()
@@ -6819,7 +6833,7 @@ async def test_selecting_custom_settings_in_the_menu_opens_the_dialog(
     await user.should_see(marker="theme-apply")
 
 
-async def test_today_color_dialog_apply_saves_the_color_without_touching_the_theme(
+async def test_global_settings_today_color_apply_saves_the_color_without_touching_the_theme(
     user: User, tmp_path: Path
 ) -> None:
     views: list[MainView] = []
@@ -6827,15 +6841,15 @@ async def test_today_color_dialog_apply_saves_the_color_without_touching_the_the
     await user.open("/")
     view = views[0]
     assert view.today_color is None
-    user.find(marker="theme-today-color").click()
+    user.find(marker="open-global-settings").click()
     user.find(marker="today-color").elements.pop().set_value("#1E88E5")
-    user.find(marker="today-apply").click()
+    user.find(marker="global-settings-apply").click()
     assert view.today_color == "#1e88e5"
     assert load_today_color(tmp_path) == "#1e88e5"
     assert view.theme == "auto" and load_theme(tmp_path) == "auto"  # テーマは変えない
 
 
-async def test_today_color_dialog_cancel_keeps_the_saved_color(
+async def test_global_settings_today_color_cancel_keeps_the_saved_color(
     user: User, tmp_path: Path
 ) -> None:
     save_today_color("#1e88e5", tmp_path)
@@ -6844,13 +6858,13 @@ async def test_today_color_dialog_cancel_keeps_the_saved_color(
     await user.open("/")
     view = views[0]
     assert view.today_color == "#1e88e5"
-    user.find(marker="theme-today-color").click()
+    user.find(marker="open-global-settings").click()
     user.find(marker="today-color").elements.pop().set_value("#e53935")
-    user.find(marker="today-cancel").click()
+    user.find(marker="global-settings-cancel").click()
     assert view.today_color == "#1e88e5" and load_today_color(tmp_path) == "#1e88e5"
 
 
-async def test_today_color_dialog_reset_then_apply_returns_to_the_default(
+async def test_global_settings_today_color_reset_then_apply_returns_to_the_default(
     user: User, tmp_path: Path
 ) -> None:
     save_today_color("#1e88e5", tmp_path)
@@ -6858,9 +6872,9 @@ async def test_today_color_dialog_reset_then_apply_returns_to_the_default(
     mount_capturing(tmp_path, views)
     await user.open("/")
     view = views[0]
-    user.find(marker="theme-today-color").click()
+    user.find(marker="open-global-settings").click()
     user.find(marker="today-reset").click()
-    user.find(marker="today-apply").click()
+    user.find(marker="global-settings-apply").click()
     assert view.today_color is None and load_today_color(tmp_path) is None
 
 
@@ -6876,15 +6890,15 @@ async def test_today_color_apply_failure_notifies_and_keeps_saved_state(
         raise OSError("読み取り専用")
 
     monkeypatch.setattr("projectapp.views.save_today_color", fail)
-    user.find(marker="theme-today-color").click()
+    user.find(marker="open-global-settings").click()
     user.find(marker="today-color").elements.pop().set_value("#1e88e5")
-    user.find(marker="today-apply").click()
-    await user.should_see("今日の線の色を保存できませんでした")
+    user.find(marker="global-settings-apply").click()
+    await user.should_see("全体の設定を保存できませんでした")
     assert view.today_color is None
-    await user.should_see(marker="today-apply")  # ダイアログは開いたまま
+    await user.should_see(marker="global-settings-apply")  # ダイアログは開いたまま
 
 
-async def test_warning_color_dialog_apply_saves_the_color_without_touching_the_theme(
+async def test_global_settings_warning_color_apply_saves_the_color_without_touching_the_theme(
     user: User, tmp_path: Path
 ) -> None:
     views: list[MainView] = []
@@ -6892,15 +6906,15 @@ async def test_warning_color_dialog_apply_saves_the_color_without_touching_the_t
     await user.open("/")
     view = views[0]
     assert view.warning_color is None
-    user.find(marker="theme-warning-color").click()
+    user.find(marker="open-global-settings").click()
     user.find(marker="warning-color").elements.pop().set_value("#FDD835")
-    user.find(marker="warning-apply").click()
+    user.find(marker="global-settings-apply").click()
     assert view.warning_color == "#fdd835"
     assert load_warning_color(tmp_path) == "#fdd835"
     assert view.theme == "auto" and load_theme(tmp_path) == "auto"  # テーマは変えない
 
 
-async def test_warning_color_dialog_cancel_keeps_the_saved_color(
+async def test_global_settings_warning_color_cancel_keeps_the_saved_color(
     user: User, tmp_path: Path
 ) -> None:
     save_warning_color("#fdd835", tmp_path)
@@ -6909,13 +6923,13 @@ async def test_warning_color_dialog_cancel_keeps_the_saved_color(
     await user.open("/")
     view = views[0]
     assert view.warning_color == "#fdd835"
-    user.find(marker="theme-warning-color").click()
+    user.find(marker="open-global-settings").click()
     user.find(marker="warning-color").elements.pop().set_value("#e53935")
-    user.find(marker="warning-cancel").click()
+    user.find(marker="global-settings-cancel").click()
     assert view.warning_color == "#fdd835" and load_warning_color(tmp_path) == "#fdd835"
 
 
-async def test_warning_color_dialog_reset_then_apply_returns_to_the_default(
+async def test_global_settings_warning_color_reset_then_apply_returns_to_the_default(
     user: User, tmp_path: Path
 ) -> None:
     save_warning_color("#fdd835", tmp_path)
@@ -6923,9 +6937,9 @@ async def test_warning_color_dialog_reset_then_apply_returns_to_the_default(
     mount_capturing(tmp_path, views)
     await user.open("/")
     view = views[0]
-    user.find(marker="theme-warning-color").click()
+    user.find(marker="open-global-settings").click()
     user.find(marker="warning-reset").click()
-    user.find(marker="warning-apply").click()
+    user.find(marker="global-settings-apply").click()
     assert view.warning_color is None and load_warning_color(tmp_path) is None
 
 
@@ -6941,12 +6955,12 @@ async def test_warning_color_apply_failure_notifies_and_keeps_saved_state(
         raise OSError("読み取り専用")
 
     monkeypatch.setattr("projectapp.views.save_warning_color", fail)
-    user.find(marker="theme-warning-color").click()
+    user.find(marker="open-global-settings").click()
     user.find(marker="warning-color").elements.pop().set_value("#fdd835")
-    user.find(marker="warning-apply").click()
-    await user.should_see("警告の色を保存できませんでした")
+    user.find(marker="global-settings-apply").click()
+    await user.should_see("全体の設定を保存できませんでした")
     assert view.warning_color is None
-    await user.should_see(marker="warning-apply")  # ダイアログは開いたまま
+    await user.should_see(marker="global-settings-apply")  # ダイアログは開いたまま
 
 
 def test_header_project_select_follows_the_header_text_color_and_keeps_the_defaults() -> (
@@ -6978,6 +6992,7 @@ async def test_selects_open_their_options_in_a_dialog_while_zoomed(
     assert view.zoom == 140
     assert all(s.props.get("behavior") == "dialog" for s in selects(view))
     view.on_key(key_event("0", ctrl=True))
+    assert view.zoom == 70  # 縮小では、候補は画面に収まるので切り替えない
     assert all("behavior" not in s.props for s in selects(view))
 
 
@@ -6999,7 +7014,7 @@ async def test_starting_zoomed_opens_selects_in_a_dialog(
     user: User, tmp_path: Path
 ) -> None:
     save_zoom(130, tmp_path)
-    view, _ = await open_zoom_view(user, tmp_path)
+    view, _ = await open_zoom_view(user, tmp_path, zoom=None)
     assert selects(view)
     assert all(s.props.get("behavior") == "dialog" for s in selects(view))
 

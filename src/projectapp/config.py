@@ -37,7 +37,8 @@ DEFAULT_NAME_WIDTH_PX = 200  # ガントチャートの名前の欄の幅
 MIN_NAME_WIDTH_PX = 120
 MAX_NAME_WIDTH_PX = 480
 MIN_ZOOM_PERCENT = 70  # 画面全体の拡大・縮小(%)
-DEFAULT_ZOOM_PERCENT = 100
+DEFAULT_ZOOM_PERCENT = 70  # 既定の倍率(要望 143)の既定値
+NO_ZOOM_PERCENT = 100  # 倍率をかけていない状態
 MAX_ZOOM_PERCENT = 200
 ZOOM_STEP_PERCENT = 10
 
@@ -197,10 +198,10 @@ def parse_zoom(value: object) -> int | None:
     return min(max(round(value), MIN_ZOOM_PERCENT), MAX_ZOOM_PERCENT)
 
 
-def step_zoom(current: int, direction: int) -> int:
-    """倍率を 1 刻み動かす(+1 拡大・-1 縮小)。刻みからずれた値は、次の刻みへそろえる。0 は既定へ戻す。"""
+def step_zoom(current: int, direction: int, default: int = DEFAULT_ZOOM_PERCENT) -> int:
+    """倍率を 1 刻み動かす(+1 拡大・-1 縮小)。刻みからずれた値は、次の刻みへそろえる。0 は既定の倍率へ戻す。"""
     if direction == 0:
-        return DEFAULT_ZOOM_PERCENT
+        return default
     step = ZOOM_STEP_PERCENT
     if direction > 0:
         value = (current // step + 1) * step
@@ -210,8 +211,19 @@ def step_zoom(current: int, direction: int) -> int:
 
 
 def load_zoom(base_dir: Path = BASE_DIR) -> int:
+    """保存した倍率。ないときは既定の倍率。"""
     zoom = parse_zoom(read_config(base_dir).get("zoom"))
+    return load_default_zoom(base_dir) if zoom is None else zoom
+
+
+def load_default_zoom(base_dir: Path = BASE_DIR) -> int:
+    """既定の倍率(要望 143)。保存した倍率がないときと、Ctrl/Cmd+0 で使う。"""
+    zoom = parse_zoom(read_config(base_dir).get("default_zoom"))
     return DEFAULT_ZOOM_PERCENT if zoom is None else zoom
+
+
+def save_default_zoom(zoom: int, base_dir: Path = BASE_DIR) -> None:
+    update_config({"default_zoom": zoom}, base_dir)
 
 
 def save_zoom(zoom: int, base_dir: Path = BASE_DIR) -> None:
