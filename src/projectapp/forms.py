@@ -13,7 +13,12 @@ from nicegui import ui
 from nicegui.events import ValueChangeEventArguments
 
 from projectapp import clock
-from projectapp.dateinput import YearRule, parse_date_input, parse_time_input
+from projectapp.dateinput import (
+    YearRule,
+    parse_date_input,
+    parse_date_range,
+    parse_time_input,
+)
 from projectapp.effortunits import EffortUnit, to_hours
 from projectapp.inherit import InheritScope
 from projectapp.avatar import avatar
@@ -91,7 +96,7 @@ from projectapp.models import (
 )
 from projectapp.periodfield import (
     add_range_picker,
-    normalize_period,
+    normalize_plan_period,
     split_period,
     validate_period,
 )
@@ -876,8 +881,8 @@ def build_event_list(
         ):
             continue
         days = []
-        for text, label in ((row.start, "開始日"), (row.end, "終了日")):
-            parsed = parse_date_input(text, today, YearRule.THIS_YEAR)
+        start, end = parse_date_range(row.start, row.end, today)
+        for parsed, label in ((start, "開始日"), (end, "終了日")):
             if parsed is None:
                 raise ValueError(
                     f"イベントの{label}を日付で入力してください(例: 2026-10-20、10/20)"
@@ -920,7 +925,7 @@ def build_work_day_list(rows: list[WorkDayRow], today: date) -> list[WorkDay]:
             t.strip() for t in (row.day, row.start, row.end, row.note)
         ):
             continue
-        day = parse_date_input(row.day, today, YearRule.THIS_YEAR)
+        day = parse_date_input(row.day, today, YearRule.PLAN)
         if day is None:
             raise ValueError("稼働日の日付を入力してください(例: 2026-10-17、10/17)")
         note = row.note.strip()
@@ -963,7 +968,7 @@ def plan_work_day_range(
     today: date,
 ) -> RangeAdd:
     """「期間で追加」の入力を解釈して、足す行を作る。不正は ValueError。"""
-    fixed = normalize_period(period_text, today)
+    fixed = normalize_plan_period(period_text, today)
     if fixed is None:
         raise ValueError("期間を入れてください(例: 2026-10-26 〜 2026-10-30)")
     start, end = validate_period(*split_period(fixed))
@@ -978,7 +983,7 @@ def plan_work_day_range(
     existing = {
         date.fromisoformat(d)
         for r in rows
-        if (d := parse_date_input(r.day, today, YearRule.THIS_YEAR))
+        if (d := parse_date_input(r.day, today, YearRule.PLAN))
     }
     added, registered, off = expand_range(
         start, end, window, note, existing, holidays, skip_off
@@ -1019,6 +1024,7 @@ def work_day_editor(
     from projectapp.task_dialog import (
         add_picker,
         date_normalizer,
+        normalize_field,
     )  # task_dialog が forms を使うので、呼ぶときに読む
 
     @ui.refreshable
@@ -1043,7 +1049,7 @@ def work_day_editor(
                         "event",
                         f"{marker}-{n}-day",
                         "%Y-%m-%d",
-                        date_normalizer(YearRule.THIS_YEAR),
+                        date_normalizer(YearRule.PLAN),
                     )
                     for label, name in (("開始", "start"), ("終了", "end")):
                         field_input = (
@@ -1112,6 +1118,12 @@ def work_day_editor(
                     .mark(f"{marker}-range-period")
                 )
                 add_range_picker(period, f"{marker}-range")
+                period.on(
+                    "blur",
+                    lambda _e: normalize_field(
+                        period, lambda t: normalize_plan_period(t, clock.today())
+                    ),
+                )
             kind = ui.toggle(
                 {"rest": "休み", "window": "稼働の時間帯"}, value="rest"
             ).mark(f"{marker}-range-kind")
@@ -1149,8 +1161,7 @@ def work_day_editor(
                 rows.extend(plan.rows)
                 rows.sort(
                     key=lambda r: (
-                        parse_date_input(r.day, clock.today(), YearRule.THIS_YEAR)
-                        or "9999"
+                        parse_date_input(r.day, clock.today(), YearRule.PLAN) or "9999"
                     )
                 )
                 ui.notify(work_day_range_summary(plan))
@@ -2416,6 +2427,26 @@ def open_settings_dialog(
                 "「稼働日を休みにする」をチェックした期間は、全員の稼働日を休みとして扱います(メンバーが稼働日の上書きで稼働にした日を除く)"
             ).classes("text-caption text-grey")
 
+            from projectapp.task_dialog import (
+                date_normalizer,
+                normalize_field,
+            )  # task_dialog が forms を使うので、呼ぶときに読む
+
+            def leave_as_full_dates(
+                row: EventRow, start: ui.input, end: ui.input
+            ) -> None:
+                """開始・終了の欄を離れたとき、省略形を年つきに直す。"""
+                start.on(
+                    "blur",
+                    lambda _e: normalize_field(start, date_normalizer(YearRule.PLAN)),
+                )
+                end.on(
+                    "blur",
+                    lambda _e: normalize_field(
+                        end, lambda t: parse_date_range(row.start, t, clock.today())[1]
+                    ),
+                )
+
             @ui.refreshable
             def event_table() -> None:
                 with ui.column().classes("w-full gap-1"):
@@ -2447,20 +2478,27 @@ def open_settings_dialog(
                                     f"settings-event-{n}-remove"
                                 )
                             with ui.row().classes("w-full items-center no-wrap gap-2"):
-                                ui.input(
+                                start_input = ui.input(
                                     "開始日",
                                     value=erow.start,
                                     on_change=lambda e, r=erow: setattr(
                                         r, "start", e.value or ""
                                     ),
-                                ).classes("w-36").mark(f"settings-event-{n}-start")
-                                ui.input(
+                                )
+                                start_input.classes("w-36").mark(
+                                    f"settings-event-{n}-start"
+                                )
+                                end_input = ui.input(
                                     "終了日",
                                     value=erow.end,
                                     on_change=lambda e, r=erow: setattr(
                                         r, "end", e.value or ""
                                     ),
-                                ).classes("w-36").mark(f"settings-event-{n}-end")
+                                )
+                                end_input.classes("w-36").mark(
+                                    f"settings-event-{n}-end"
+                                )
+                                leave_as_full_dates(erow, start_input, end_input)
                                 swatch = ui.icon("circle").style(
                                     f"color: {swatch_color(erow.color)}"
                                 )
