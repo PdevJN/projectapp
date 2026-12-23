@@ -19,6 +19,7 @@ from projectapp.categories import UNDECIDED, category_full_label, category_label
 from projectapp.dateinput import (
     DATE_FORMAT,
     SHORTCUT_LABELS,
+    YearRule,
     parse_date_input,
     parse_time_input,
     shortcut_dates,
@@ -259,8 +260,11 @@ def today() -> date:
     return clock.today()
 
 
-def date_normalizer(roll_forward: bool) -> Callable[[str], str | None]:
-    return lambda text: parse_date_input(text, today(), roll_forward)
+def date_normalizer(
+    rule: YearRule, not_before: Callable[[], date | None] = lambda: None
+) -> Callable[[str], str | None]:
+    """欄を離れたときに日付の省略形を直す関数。not_before は、そのときの値を読む。"""
+    return lambda text: parse_date_input(text, today(), rule, not_before())
 
 
 def normalize_field(field: ui.input, normalize: Callable[[str], str | None]) -> None:
@@ -306,7 +310,12 @@ def moment_column(
         )
         day.classes("w-full").mark(f"{mark}-date")
         add_picker(
-            day, ui.date, "event", f"{picker}-date", "%Y-%m-%d", date_normalizer(False)
+            day,
+            ui.date,
+            "event",
+            f"{picker}-date",
+            "%Y-%m-%d",
+            date_normalizer(YearRule.PAST),
         )
         clock = ui.input(
             f"{label}の時刻", value=moment.strftime("%H:%M") if moment else ""
@@ -433,7 +442,10 @@ class DateTimeFields:
                         "event",
                         f"{key}-date",
                         "%Y-%m-%d",
-                        date_normalizer(True),
+                        date_normalizer(
+                            YearRule.PLAN,
+                            (lambda: None) if key == "start" else self._start_date,
+                        ),
                     )
                     clock = ui.input(
                         "時刻",
@@ -477,6 +489,11 @@ class DateTimeFields:
                         .mark(f"task-{key}-use-time")
                     )
         return day, clock, checkbox, editable
+
+    def _start_date(self) -> date | None:
+        """開始予定の日。空か、読めないときは None。"""
+        text = parse_date_input(self.start_day.value or "", today(), YearRule.PLAN)
+        return date.fromisoformat(text) if text else None
 
     def _use(self, key: str) -> ui.checkbox:
         return getattr(self, f"use_{key}_time")

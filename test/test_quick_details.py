@@ -67,6 +67,16 @@ def test_short_dates_are_read_like_the_other_date_fields() -> None:
     assert build(start="11/24").planned_start == datetime(2026, 11, 24, 9, 0)
 
 
+def test_a_short_deadline_is_read_after_the_start() -> None:
+    task = build(start="1/5", deadline="12/20")
+    assert task.planned_start == datetime(2027, 1, 5, 9, 0)
+    assert task.deadline is not None and task.deadline.date() == date(2027, 12, 20)
+
+
+def test_a_short_start_in_the_recent_past_stays_in_this_year() -> None:
+    assert build(start="11/10").planned_start == datetime(2026, 11, 10, 9, 0)
+
+
 def test_the_same_day_is_allowed_for_start_and_deadline() -> None:
     task = build(start="2026-11-24", deadline="2026-11-24")
     assert task.planned_start is not None and task.deadline is not None

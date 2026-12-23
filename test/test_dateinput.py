@@ -4,6 +4,7 @@ import pytest
 
 from projectapp.dateinput import (
     SHORTCUT_LABELS,
+    YearRule,
     parse_date_input,
     parse_time_input,
     shortcut_dates,
@@ -25,42 +26,80 @@ TODAY = date(2026, 10, 12)  # 月曜
     ],
 )
 def test_parse_date_input_reads_the_short_forms(text: str, expected: str) -> None:
-    assert parse_date_input(text, TODAY, roll_forward=True) == expected
+    assert parse_date_input(text, TODAY, YearRule.PLAN) == expected
 
 
-def test_a_past_day_rolls_to_next_year_only_when_asked() -> None:
-    assert parse_date_input("10/01", TODAY, roll_forward=True) == "2027-10-01"
-    assert parse_date_input("0101", TODAY, roll_forward=True) == "2027-01-01"
-    assert parse_date_input("10/01", TODAY, roll_forward=False) == "2026-10-01"
+@pytest.mark.parametrize(
+    "today, text, expected",
+    [
+        (date(2026, 12, 23), "12/1", "2026-12-01"),  # 少し前の開始は、今年のまま
+        (date(2026, 12, 23), "10/24", "2026-10-24"),  # ちょうど 60 日前
+        (date(2026, 12, 23), "10/23", "2027-10-23"),  # 61 日前は、次に来る年
+        (date(2026, 12, 23), "1/5", "2027-01-05"),
+        (date(2027, 1, 5), "12/28", "2026-12-28"),  # 年明けに、前の年の暮れ
+        (date(2026, 6, 1), "12/20", "2026-12-20"),  # 近い過去より、先の予定
+        (date(2028, 3, 1), "2/29", "2028-02-29"),
+        (date(2027, 10, 1), "2/29", "2028-02-29"),
+    ],
+)
+def test_a_plan_keeps_the_last_60_days_and_otherwise_comes_next(
+    today: date, text: str, expected: str
+) -> None:
+    assert parse_date_input(text, today, YearRule.PLAN) == expected
+
+
+@pytest.mark.parametrize(
+    "not_before, text, expected",
+    [
+        (date(2027, 1, 5), "12/28", "2027-12-28"),  # 開始より前にしない
+        (date(2027, 1, 5), "1/5", "2027-01-05"),  # 開始と同じ日はよい
+        (date(2026, 12, 1), "12/20", "2026-12-20"),
+        (date(2026, 3, 1), "5/1", "2027-05-01"),  # 開始が古くても、60 日より前にしない
+    ],
+)
+def test_a_plan_is_not_read_before_the_given_day(
+    not_before: date, text: str, expected: str
+) -> None:
+    today = date(2026, 12, 23)
+    assert parse_date_input(text, today, YearRule.PLAN, not_before) == expected
+
+
+@pytest.mark.parametrize(
+    "today, text, expected",
+    [
+        (date(2027, 1, 5), "12/28", "2026-12-28"),
+        (date(2027, 1, 5), "1/5", "2027-01-05"),  # 今日は今年
+        (date(2027, 1, 5), "1/6", "2026-01-06"),
+        (date(2026, 12, 23), "3/1", "2026-03-01"),
+        (date(2029, 1, 5), "2/29", "2028-02-29"),
+    ],
+)
+def test_a_past_date_is_the_latest_one_up_to_today(
+    today: date, text: str, expected: str
+) -> None:
+    assert parse_date_input(text, today, YearRule.PAST) == expected
+
+
+def test_this_year_never_moves_the_year() -> None:
+    assert parse_date_input("10/01", TODAY, YearRule.THIS_YEAR) == "2026-10-01"
+    assert parse_date_input("12/31", TODAY, YearRule.THIS_YEAR) == "2026-12-31"
 
 
 def test_a_full_date_never_rolls() -> None:
-    assert parse_date_input("2026-10-01", TODAY, roll_forward=True) == "2026-10-01"
+    assert parse_date_input("2026-10-01", TODAY, YearRule.PLAN) == "2026-10-01"
 
 
 @pytest.mark.parametrize(
     "text", ["", "abc", "2026-1", "10/", "13/01", "1032", "2026-02-30", "10-15"]
 )
 def test_unreadable_dates_are_none(text: str) -> None:
-    assert parse_date_input(text, TODAY, roll_forward=True) is None
+    assert parse_date_input(text, TODAY, YearRule.PLAN) is None
 
 
 def test_leap_day_needs_a_leap_year() -> None:
-    assert (
-        parse_date_input("2/29", date(2027, 10, 1), roll_forward=False) is None
-    )  # 2027 は平年
-    assert (
-        parse_date_input("2/29", date(2028, 1, 10), roll_forward=True) == "2028-02-29"
-    )
-    assert (
-        parse_date_input("2/29", date(2028, 3, 1), roll_forward=True) is None
-    )  # 翌年(2029)は平年
-
-
-def test_the_year_boundary_rolls_in_december() -> None:
-    assert (
-        parse_date_input("1/5", date(2026, 12, 20), roll_forward=True) == "2027-01-05"
-    )
+    assert parse_date_input("2/29", date(2027, 10, 1), YearRule.THIS_YEAR) is None
+    assert parse_date_input("2/29", date(2026, 10, 1), YearRule.PLAN) is None
+    assert parse_date_input("2/29", date(2027, 10, 1), YearRule.PAST) is None
 
 
 @pytest.mark.parametrize(
@@ -104,11 +143,10 @@ def test_unreadable_times_are_none(text: str) -> None:
 
 
 def test_full_width_digits_and_symbols_are_read_like_half_width() -> None:
-    assert parse_date_input("１０/１５", TODAY, roll_forward=True) == "2026-10-15"
-    assert parse_date_input("１０１５", TODAY, roll_forward=True) == "2026-10-15"
+    assert parse_date_input("１０/１５", TODAY, YearRule.PLAN) == "2026-10-15"
+    assert parse_date_input("１０１５", TODAY, YearRule.PLAN) == "2026-10-15"
     assert (
-        parse_date_input("２０２６－１０－１５", TODAY, roll_forward=True)
-        == "2026-10-15"
+        parse_date_input("２０２６－１０－１５", TODAY, YearRule.PLAN) == "2026-10-15"
     )
     assert parse_time_input("９３０") == "09:30"
     assert parse_time_input("１０：３０") == "10:30"

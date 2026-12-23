@@ -2398,18 +2398,42 @@ async def test_blur_completes_short_dates_and_times(
     assert user.find(marker="task-start-time").elements.pop().value == "09:30"
 
 
-async def test_planned_dates_roll_to_next_year_but_actual_dates_do_not(
+@pytest.mark.parametrize("key", ["end", "deadline"])
+async def test_a_short_end_or_deadline_is_read_after_the_start(
+    user: User, fixed_today: date, key: str
+) -> None:
+    mount_dialog(None, [])
+    await open_dialog(user)
+    field = f"task-{key}-date"
+    user.find(marker=field).type("10/01")  # 開始が空なら、少し前の日は今年のまま
+    blur(user, field)
+    assert user.find(marker=field).elements.pop().value == "2026-10-01"
+    user.find(marker="task-start-date").type("2027-01-05")
+    user.find(marker=field).clear().type("12/20")
+    blur(user, field)
+    assert user.find(marker=field).elements.pop().value == "2027-12-20"
+
+
+async def test_a_short_start_does_not_depend_on_the_deadline(
     user: User, fixed_today: date
 ) -> None:
     mount_dialog(None, [])
     await open_dialog(user)
-    user.find(marker="task-deadline-date").type("10/01")
-    blur(user, "task-deadline-date")
-    assert user.find(marker="task-deadline-date").elements.pop().value == "2027-10-01"
-    user.find(marker="task-actual-start-date").type("10/01")
+    user.find(marker="task-deadline-date").type("2027-12-20")
+    user.find(marker="task-start-date").type("10/01")
+    blur(user, "task-start-date")
+    assert user.find(marker="task-start-date").elements.pop().value == "2026-10-01"
+
+
+async def test_a_short_actual_date_is_not_read_in_the_future(
+    user: User, fixed_today: date
+) -> None:
+    mount_dialog(None, [])
+    await open_dialog(user)
+    user.find(marker="task-actual-start-date").type("12/28")
     blur(user, "task-actual-start-date")
     assert (
-        user.find(marker="task-actual-start-date").elements.pop().value == "2026-10-01"
+        user.find(marker="task-actual-start-date").elements.pop().value == "2025-12-28"
     )
 
 
