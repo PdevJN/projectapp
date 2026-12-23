@@ -42,7 +42,7 @@ from projectapp.events import (
     column_span,
 )
 from projectapp.categories import by_id, chip_text
-from projectapp.dateinput import parse_date_input
+from projectapp.dateinput import YearRule, parse_date_input
 from projectapp.config import (
     DEFAULT_MAIN_SPLIT,
     DEFAULT_NAME_WIDTH_PX,
@@ -1529,7 +1529,7 @@ class GanttChart:
 
     def go_to_date(self, text: str) -> str | None:
         """入力(`10/15`・`1015`・`2026-10-15`)の日へ移る。移れないときは、理由を返す(移らない)。"""
-        found = parse_date_input(text, self.now().date(), roll_forward=False)
+        found = parse_date_input(text, self.now().date(), YearRule.THIS_YEAR)
         if found is None:
             return "日付を読めません(例: 2026-10-15・10/15・1015)"
         x = self.date_x(date.fromisoformat(found))

@@ -13,7 +13,7 @@ from nicegui import ui
 from nicegui.events import ValueChangeEventArguments
 
 from projectapp import clock
-from projectapp.dateinput import parse_date_input, parse_time_input
+from projectapp.dateinput import YearRule, parse_date_input, parse_time_input
 from projectapp.effortunits import EffortUnit, to_hours
 from projectapp.inherit import InheritScope
 from projectapp.avatar import avatar
@@ -490,11 +490,17 @@ def build_task(
     )
 
 
-def _detail_day(text: str, today: date, clock_text: str, label: str) -> str:
+def _detail_day(
+    text: str,
+    today: date,
+    clock_text: str,
+    label: str,
+    not_before: date | None = None,
+) -> str:
     """Shift + Enter のダイアログの日付(省略形可)に時刻を足して、日時の文字列にする。空は空。"""
     if not text.strip():
         return ""
-    day = parse_date_input(text, today, roll_forward=True)
+    day = parse_date_input(text, today, YearRule.PLAN, not_before)
     if day is None:
         raise ValueError(f"{label}は`2026-11-24`や`11/24`の形で入力してください")
     return f"{day}T{clock_text}"
@@ -516,7 +522,10 @@ def build_detailed_task(
     default = Task(name.strip())
     begin, finish = default_times(work_start)
     start_text = _detail_day(start, today, begin.strftime("%H:%M"), "開始日")
-    deadline_text = _detail_day(deadline, today, finish.strftime("%H:%M"), "締切日")
+    begins = datetime.fromisoformat(start_text).date() if start_text else None
+    deadline_text = _detail_day(
+        deadline, today, finish.strftime("%H:%M"), "締切日", begins
+    )
     if start_text and deadline_text and deadline_text < start_text:
         raise ValueError("締切日は開始日以降にしてください")
     hours = None if effort is None else to_hours(effort, unit, daily_hours)
@@ -813,7 +822,7 @@ def build_ratio_limits(upper_text: str, lower_text: str) -> RatioLimits:
 
 def build_base_date(text: str, today: date) -> date:
     """基準日(プロジェクト開始日)の入力を検証する。過去の日も、タスクより後ろの日も許可する。"""
-    parsed = parse_date_input(text, today, roll_forward=False)
+    parsed = parse_date_input(text, today, YearRule.THIS_YEAR)
     if parsed is None:
         raise ValueError("基準日を日付で入力してください(例: 2026-10-05、10/05)")
     day = date.fromisoformat(parsed)
@@ -868,7 +877,7 @@ def build_event_list(
             continue
         days = []
         for text, label in ((row.start, "開始日"), (row.end, "終了日")):
-            parsed = parse_date_input(text, today, roll_forward=False)
+            parsed = parse_date_input(text, today, YearRule.THIS_YEAR)
             if parsed is None:
                 raise ValueError(
                     f"イベントの{label}を日付で入力してください(例: 2026-10-20、10/20)"
@@ -911,7 +920,7 @@ def build_work_day_list(rows: list[WorkDayRow], today: date) -> list[WorkDay]:
             t.strip() for t in (row.day, row.start, row.end, row.note)
         ):
             continue
-        day = parse_date_input(row.day, today, roll_forward=False)
+        day = parse_date_input(row.day, today, YearRule.THIS_YEAR)
         if day is None:
             raise ValueError("稼働日の日付を入力してください(例: 2026-10-17、10/17)")
         note = row.note.strip()
@@ -969,7 +978,7 @@ def plan_work_day_range(
     existing = {
         date.fromisoformat(d)
         for r in rows
-        if (d := parse_date_input(r.day, today, roll_forward=False))
+        if (d := parse_date_input(r.day, today, YearRule.THIS_YEAR))
     }
     added, registered, off = expand_range(
         start, end, window, note, existing, holidays, skip_off
@@ -1034,7 +1043,7 @@ def work_day_editor(
                         "event",
                         f"{marker}-{n}-day",
                         "%Y-%m-%d",
-                        date_normalizer(False),
+                        date_normalizer(YearRule.THIS_YEAR),
                     )
                     for label, name in (("開始", "start"), ("終了", "end")):
                         field_input = (
@@ -1140,7 +1149,7 @@ def work_day_editor(
                 rows.extend(plan.rows)
                 rows.sort(
                     key=lambda r: (
-                        parse_date_input(r.day, clock.today(), roll_forward=False)
+                        parse_date_input(r.day, clock.today(), YearRule.THIS_YEAR)
                         or "9999"
                     )
                 )

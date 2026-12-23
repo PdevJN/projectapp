@@ -1,5 +1,6 @@
 from datetime import date
 
+import pytest
 from nicegui import ui
 from nicegui.testing import User
 
@@ -111,3 +112,18 @@ async def test_end_date_must_be_readable_and_shift_is_signed(user: User) -> None
     user.find(marker="bulk-end-mode").elements.pop().set_value(EndMode.SHIFT.value)
     user.find(marker="bulk-apply").click()
     assert applied == [BulkChanges(end=EndChange(EndMode.SHIFT, days=1))]
+
+
+async def test_a_short_end_date_in_the_recent_past_stays_in_this_year(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from projectapp.bulk_edit import EndChange, EndMode
+
+    monkeypatch.setattr("projectapp.bulk_dialog.clock.today", lambda: date(2027, 1, 5))
+    applied: list[BulkChanges] = []
+    mount(applied)
+    await user.open("/")
+    user.find(marker="bulk-end-on").click()
+    user.find(marker="bulk-end-date").type("12/28")
+    user.find(marker="bulk-apply").click()
+    assert applied == [BulkChanges(end=EndChange(EndMode.DATE, day=date(2026, 12, 28)))]

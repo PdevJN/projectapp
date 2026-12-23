@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 from nicegui import ui
 
-from projectapp.dateinput import parse_date_input
+from projectapp.dateinput import YearRule, parse_date_input
 from projectapp.models import MAX_YEAR, MIN_YEAR
 from projectapp.timeline import Scale
 
@@ -50,11 +50,11 @@ def split_period(text: str) -> tuple[str, str]:
 
 
 def normalize_period(text: str, today: date) -> str | None:
-    """両端の省略形(`10/15`・`1015`・`20261015`)を `YYYY-MM-DD` にした期間の文字列。読めないときは None。過ぎた日でも翌年にしない。"""
+    """両端の省略形(`10/15`・`1015`・`20261015`)を `YYYY-MM-DD` にした期間の文字列。読めないときは None。年は今年で読む。"""
     start, end = split_period(text)
     fixed_start, fixed_end = (
-        parse_date_input(start, today, False),
-        parse_date_input(end, today, False),
+        parse_date_input(start, today, YearRule.THIS_YEAR),
+        parse_date_input(end, today, YearRule.THIS_YEAR),
     )
     if fixed_start is None or fixed_end is None:
         return None

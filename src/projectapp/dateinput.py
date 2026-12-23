@@ -3,9 +3,19 @@
 import re
 import unicodedata
 from datetime import date, timedelta
+from enum import Enum, auto
 
 DATE_FORMAT = "%Y-%m-%d"
 SHORTCUT_LABELS = {"today": "今日", "tomorrow": "明日", "next-monday": "来週月"}
+PLAN_PAST_DAYS = 60  # 予定の日付で、年を省いたときに過去として読む日数
+
+
+class YearRule(Enum):
+    """年を省いた日付(`10/15`)の、年の決め方。"""
+
+    THIS_YEAR = auto()  # 今年
+    PLAN = auto()  # 60 日前より後で、最初に来る日(予定・締切)
+    PAST = auto()  # 今日までで、いちばん近い日(実績)
 
 
 def _make(year: int, month: int, day: int) -> date | None:
@@ -15,16 +25,28 @@ def _make(year: int, month: int, day: int) -> date | None:
         return None
 
 
-def _month_day(today: date, month: int, day: int, roll_forward: bool) -> date | None:
-    """年を省いた日付。年は今年で、その日が過ぎていて roll_forward なら、翌年にする。"""
-    found = _make(today.year, month, day)
-    if found is not None and roll_forward and found < today:
-        return _make(today.year + 1, month, day)
-    return found
+def _month_day(
+    today: date, month: int, day: int, rule: YearRule, not_before: date | None
+) -> date | None:
+    """年を省いた日付の年を、規則で決める。その年にない日(2/29)は、もう一方の候補の年で読む。"""
+    if rule is YearRule.THIS_YEAR:
+        return _make(today.year, month, day)
+    if rule is YearRule.PAST:
+        years = (today.year, today.year - 1)
+        days = (_make(y, month, day) for y in years)
+        return next((d for d in days if d is not None and d <= today), None)
+    floor = today - timedelta(days=PLAN_PAST_DAYS)
+    if not_before is not None:
+        floor = max(floor, not_before)
+    days = (_make(y, month, day) for y in (floor.year, floor.year + 1))
+    return next((d for d in days if d is not None and d >= floor), None)
 
 
-def parse_date_input(text: str, today: date, roll_forward: bool) -> str | None:
-    """日付の省略形を `YYYY-MM-DD` にする。全角の数字・記号も読む。読めないとき、存在しない日付のときは None。"""
+def parse_date_input(
+    text: str, today: date, rule: YearRule, not_before: date | None = None
+) -> str | None:
+    """日付の省略形を `YYYY-MM-DD` にする。全角の数字・記号も読む。読めないとき、存在しない日付のときは None。
+    not_before は PLAN だけで使い、年を省いた日付をその日より前に読まない。"""
     value = unicodedata.normalize("NFKC", text).strip()
     found: date | None
     if m := re.fullmatch(r"([0-9]{4})[-/]([0-9]{1,2})[-/]([0-9]{1,2})", value):
@@ -32,9 +54,9 @@ def parse_date_input(text: str, today: date, roll_forward: bool) -> str | None:
     elif m := re.fullmatch(r"([0-9]{4})([0-9]{2})([0-9]{2})", value):
         found = _make(int(m[1]), int(m[2]), int(m[3]))
     elif m := re.fullmatch(r"([0-9]{1,2})/([0-9]{1,2})", value):
-        found = _month_day(today, int(m[1]), int(m[2]), roll_forward)
+        found = _month_day(today, int(m[1]), int(m[2]), rule, not_before)
     elif m := re.fullmatch(r"([0-9]{2})([0-9]{2})", value):
-        found = _month_day(today, int(m[1]), int(m[2]), roll_forward)
+        found = _month_day(today, int(m[1]), int(m[2]), rule, not_before)
     else:
         return None
     return found.strftime(DATE_FORMAT) if found else None
