@@ -8,6 +8,7 @@ from enum import Enum, auto
 DATE_FORMAT = "%Y-%m-%d"
 SHORTCUT_LABELS = {"today": "今日", "tomorrow": "明日", "next-monday": "来週月"}
 PLAN_PAST_DAYS = 60  # 予定の日付で、年を省いたときに過去として読む日数
+RANGE_ROLL_DAYS = 180  # 期間の終了を翌年と読むのは、開始からこの日数まで(打ち間違いを長い期間にしない)
 
 
 class YearRule(Enum):
@@ -60,6 +61,25 @@ def parse_date_input(
     else:
         return None
     return found.strftime(DATE_FORMAT) if found else None
+
+
+def parse_date_range(
+    start: str, end: str, today: date
+) -> tuple[str | None, str | None]:
+    """期間の両端を読む。開始は PLAN、年を省いた終了は開始と同じ年で読む。
+    開始より前になるときは、翌年で RANGE_ROLL_DAYS に収まる場合だけ翌年にする。"""
+    first = parse_date_input(start, today, YearRule.PLAN)
+    if first is None:
+        return None, parse_date_input(end, today, YearRule.PLAN)
+    begins = date.fromisoformat(first)
+    last = parse_date_input(end, begins, YearRule.THIS_YEAR)
+    if (last is None or last < first) and begins.year < date.max.year:
+        next_year = date(begins.year + 1, 1, 1)
+        rolled = parse_date_input(end, next_year, YearRule.THIS_YEAR)
+        limit = begins + timedelta(days=RANGE_ROLL_DAYS)
+        if rolled is not None and begins <= date.fromisoformat(rolled) <= limit:
+            last = rolled
+    return first, last
 
 
 def shortcut_dates(today: date) -> dict[str, date]:

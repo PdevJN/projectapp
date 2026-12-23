@@ -4,7 +4,7 @@ from datetime import date, datetime, time
 import pytest
 
 import projectapp.models as models
-from nicegui import ui
+from nicegui import events, ui
 from nicegui.testing import User
 
 from projectapp.models import Event, ExtraEffort, Membership, WorkDay
@@ -3233,3 +3233,93 @@ def test_extra_effort_cannot_be_added_once_the_history_is_full() -> None:
     full = running(extra_efforts=[ExtraEffort(TODAY, 0.5)] * 200)
     assert not can_add_extra_effort(full)
     assert can_add_extra_effort(running(extra_efforts=[ExtraEffort(TODAY, 0.5)] * 199))
+
+
+YEAR_END = date(2026, 12, 24)
+
+
+def test_a_new_year_event_is_read_across_the_year() -> None:
+    [event] = build_event_list(
+        [EventRow(None, "12/28", "1/3", "年末年始", "gray", True)], set(), YEAR_END
+    )
+    assert (event.start, event.end) == (date(2026, 12, 28), date(2027, 1, 3))
+
+
+def test_a_new_year_work_day_is_read_as_the_coming_one() -> None:
+    days = build_work_day_list(
+        [WorkDayRow("1/2", "", "", True), WorkDayRow("12/1", "", "", True)], YEAR_END
+    )
+    assert [d.day for d in days] == [date(2026, 12, 1), date(2027, 1, 2)]
+
+
+def test_a_work_day_range_crosses_the_year_and_skips_short_registered_days() -> None:
+    plan = plan_work_day_range(
+        "12/31 〜 1/2",
+        True,
+        "",
+        "",
+        "",
+        False,
+        [WorkDayRow("1/1", "", "", True)],
+        {},
+        YEAR_END,
+    )
+    assert [r.day for r in plan.rows] == ["2026-12-31", "2027-01-02"]
+    assert plan.registered == 1
+
+
+def leave_field(user: User, marker: str) -> str:
+    """欄を離れたときの処理を呼び、欄の値を返す(User にはフォーカスの移動がない)。"""
+    element = user.find(marker=marker).elements.pop()
+    for listener in list(element._event_listeners.values()):
+        if listener.type == "blur":
+            events.handle_event(
+                listener.handler,
+                events.GenericEventArguments(
+                    sender=element, client=element.client, args={}
+                ),
+            )
+    return element.value
+
+
+async def test_event_dates_show_their_year_when_the_field_is_left(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("projectapp.clock.today", lambda: YEAR_END)
+    received: list[list[Event]] = []
+    mount_event_settings([], [], received)
+    await user.open("/")
+    user.find("open").click()
+    user.find(marker="settings-event-add").click()
+    await asyncio.sleep(0.2)
+    user.find(marker="settings-event-0-start").type("12/28")
+    assert leave_field(user, "settings-event-0-start") == "2026-12-28"
+    user.find(marker="settings-event-0-end").type("1/3")
+    assert leave_field(user, "settings-event-0-end") == "2027-01-03"
+    user.find(marker="settings-event-0-text").type("年末年始")
+    user.find(marker="settings-apply").click()
+    await asyncio.sleep(0.2)
+    assert [(e.start, e.end) for e in received[0]] == [
+        (date(2026, 12, 28), date(2027, 1, 3))
+    ]
+
+
+async def test_work_day_dates_show_their_year_when_the_field_is_left(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from projectapp.forms import work_day_editor
+
+    monkeypatch.setattr("projectapp.clock.today", lambda: YEAR_END)
+    rows = [WorkDayRow("", "", "", True)]
+
+    @ui.page("/")
+    def index() -> None:
+        work_day_editor(rows, "wd")
+
+    await user.open("/")
+    user.find(marker="wd-0-day").type("1/2")
+    assert leave_field(user, "wd-0-day") == "2027-01-02"
+    user.find(marker="wd-range-open").click()
+    await user.should_see(marker="wd-range-period")
+    user.find(marker="wd-range-period").type("12/28 〜 1/3")
+    assert leave_field(user, "wd-range-period") == "2026-12-28 〜 2027-01-03"

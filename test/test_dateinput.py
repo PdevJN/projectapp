@@ -6,6 +6,7 @@ from projectapp.dateinput import (
     SHORTCUT_LABELS,
     YearRule,
     parse_date_input,
+    parse_date_range,
     parse_time_input,
     shortcut_dates,
 )
@@ -151,3 +152,27 @@ def test_full_width_digits_and_symbols_are_read_like_half_width() -> None:
     assert parse_time_input("９３０") == "09:30"
     assert parse_time_input("１０：３０") == "10:30"
     assert parse_time_input("２４：００") is None
+
+
+@pytest.mark.parametrize(
+    "start, end, expected",
+    [
+        ("12/28", "1/3", ("2026-12-28", "2027-01-03")),  # 年をまたぐ
+        ("1/2", "1/3", ("2027-01-02", "2027-01-03")),
+        ("12/1", "12/5", ("2026-12-01", "2026-12-05")),
+        ("12/1", "12/1", ("2026-12-01", "2026-12-01")),
+        ("10/26", "10/10", ("2026-10-26", "2026-10-10")),  # 打ち間違いは逆のまま
+        ("2026-12-28", "6/26", ("2026-12-28", "2027-06-26")),  # ちょうど 180 日
+        ("2026-12-28", "6/27", ("2026-12-28", "2026-06-27")),  # 181 日
+        ("2027-12-28", "2/29", ("2027-12-28", "2028-02-29")),
+        ("2025-03-01", "3/5", ("2025-03-01", "2025-03-05")),  # 開始の年に合わせる
+        ("12/28", "2026-01-03", ("2026-12-28", "2026-01-03")),  # 年つきは動かさない
+        ("", "1/3", (None, "2027-01-03")),
+        ("12/28", "abc", ("2026-12-28", None)),
+        ("9999-12-31", "1/3", ("9999-12-31", "9999-01-03")),
+    ],
+)
+def test_a_range_reads_the_end_from_the_start(
+    start: str, end: str, expected: tuple[str | None, str | None]
+) -> None:
+    assert parse_date_range(start, end, date(2026, 12, 24)) == expected

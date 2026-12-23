@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 from nicegui import ui
 
-from projectapp.dateinput import YearRule, parse_date_input
+from projectapp.dateinput import YearRule, parse_date_input, parse_date_range
 from projectapp.models import MAX_YEAR, MIN_YEAR
 from projectapp.timeline import Scale
 
@@ -59,6 +59,14 @@ def normalize_period(text: str, today: date) -> str | None:
     if fixed_start is None or fixed_end is None:
         return None
     return f"{fixed_start}{PERIOD_SEPARATOR}{fixed_end}"
+
+
+def normalize_plan_period(text: str, today: date) -> str | None:
+    """予定の期間(休みなど)の省略形を直す。normalize_period と違い、年をまたいで読む。"""
+    start, end = parse_date_range(*split_period(text), today)
+    if start is None or end is None:
+        return None
+    return f"{start}{PERIOD_SEPARATOR}{end}"
 
 
 def parse_range_value(value: object) -> tuple[str, str] | None:
