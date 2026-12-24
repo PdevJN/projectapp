@@ -634,7 +634,7 @@ def test_under_the_cap_the_start_does_not_move() -> None:
 
 
 def test_compacting_a_years_history_of_300_tasks_is_fast() -> None:
-    from time import perf_counter
+    from time import process_time
 
     start = datetime(2025, 11, 8, 9)
     tasks = [Task(f"t{i}", id=f"t{i}", progress=50) for i in range(300)]
@@ -648,9 +648,9 @@ def test_compacting_a_years_history_of_300_tasks_is_fast() -> None:
         for step in range(33)  # 約 9,900 件
     ]
     project = Project("p", tasks=tasks, history=events, history_since=start)
-    began = perf_counter()
+    began = process_time()
     result = compacted(project, NOW, HistoryKeep())
-    took = perf_counter() - began
+    took = process_time() - began
     assert 0 < len(result.history) <= len(events)
     assert took < 1.0  # 目安は 0.1 秒未満。遅い環境でも落ちないよう 1 秒で見張る
 

@@ -450,9 +450,9 @@ def test_a_52_week_task_with_the_lowest_rate_is_fast() -> None:
         deadline=datetime(2027, 10, 1, 17),
         assignees=[Assignee("田中", 0.01)],
     )
-    began = time.perf_counter()
+    began = time.process_time()
     needed(task)
-    assert time.perf_counter() - began < 2.0
+    assert time.process_time() - began < 2.0
 
 
 def test_a_name_missing_from_the_member_table_is_not_listed() -> None:
