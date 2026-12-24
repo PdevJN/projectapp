@@ -2313,6 +2313,12 @@ class GanttChart:
             "?.scrollIntoView({block: 'center'}), 150)"
         )
 
+    def show_found_task(self, task_id: str) -> None:
+        """詳細検索で見つけたタスクだけを選び、その行へスクロールする(絞り込みはしない。要望 175)。"""
+        self.reveal_task(task_id)
+        self.bulk.clear()
+        self.select_tasks([task_id])
+
     def open_section_menu(self, path: SectionPath) -> None:
         """右クリックした見出しのセクションを覚える(メニュー自体はブラウザ側で開く)。"""
         self.section_menu_target = path

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from projectapp.models import Project, Section, Status, Task, TaskKind
 from projectapp.reference import ReferenceResolver
-from projectapp.reference_search import search_references
+from projectapp.reference_search import find_hit, search_references
 from projectapp.storage import save_project
 
 
@@ -106,3 +106,26 @@ def test_a_reference_to_itself_is_skipped(tmp_path: Path) -> None:
     save_project(Project("親", tasks=[Task("API")]), tmp_path)
     project = Project("親", tasks=[ref("自分", "親", "r1")])
     assert search_references(project, resolver(tmp_path), "api").hits == []
+
+
+def test_a_hit_is_found_again_by_id_even_when_moved_or_renamed(tmp_path: Path) -> None:
+    same = [Task("設計", id="a"), Task("設計", id="b")]
+    save_project(Project("基盤", tasks=same), tmp_path)
+    project = Project("親", tasks=[ref("基盤の参照", "基盤", "r1")])
+    second = search_references(project, resolver(tmp_path), "設計").hits[1]
+    assert find_hit(Project("基盤", tasks=same), second) == "b"
+    moved = [Task("詳細設計", id="b"), Task("設計", id="a")]
+    assert find_hit(Project("基盤", tasks=moved), second) == "b"
+
+
+def test_a_hit_without_a_stable_id_is_found_by_position_and_name(
+    tmp_path: Path,
+) -> None:
+    save_project(Project("基盤", tasks=[Task("設計"), Task("設計")]), tmp_path)
+    project = Project("親", tasks=[ref("基盤の参照", "基盤", "r1")])
+    second = search_references(project, resolver(tmp_path), "設計").hits[1]
+    # id のない古いファイルは、読むたびに新しい id が振られる
+    reloaded = [Task("設計", id="x"), Task("設計", id="y")]
+    assert find_hit(Project("基盤", tasks=reloaded), second) == "y"
+    assert find_hit(Project("基盤", tasks=[Task("設計")]), second) is None
+    assert find_hit(Project("基盤", tasks=[Task("甲"), Task("乙")]), second) is None
