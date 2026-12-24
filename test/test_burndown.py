@@ -1,5 +1,5 @@
 from datetime import date, datetime, timedelta
-from time import perf_counter
+from time import process_time
 
 import pytest
 
@@ -342,9 +342,9 @@ def test_a_year_of_history_is_fast() -> None:
                 first + timedelta(days=50 + i % 300),
             )
         )
-    started = perf_counter()
+    started = process_time()
     result = compute_burndown(
         tasks, first, last, datetime(2027, 2, 4, 12), datetime(2025, 12, 31), {}
     )
-    assert perf_counter() - started < 3.0
+    assert process_time() - started < 3.0
     assert len(result.actual) == 400 and len(result.planned) == 400

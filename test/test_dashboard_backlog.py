@@ -396,7 +396,7 @@ def test_the_partial_first_day_is_weighed_by_the_hours_actually_in_the_period() 
 
 
 def test_many_tasks_with_a_far_end_are_summed_quickly() -> None:
-    from time import perf_counter
+    from time import process_time
 
     far = [
         Task(
@@ -408,9 +408,9 @@ def test_many_tasks_with_a_far_end_are_summed_quickly() -> None:
         )
         for i in range(300)
     ]
-    started = perf_counter()
+    started = process_time()
     backlog = summarize_backlog(project_of(*far), WEEK, PeriodKind.WEEK, NOW, {})
-    assert perf_counter() - started < 5  # 日ごとに回していたころは 20 秒を超えた
+    assert process_time() - started < 5  # 日ごとに回していたころは 20 秒を超えた
     assert backlog.hours > 0
 
 
