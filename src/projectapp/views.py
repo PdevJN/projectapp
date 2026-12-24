@@ -94,7 +94,7 @@ from projectapp.bulk_edit import (
 from projectapp.overview import Layout, OverviewNode, build_overview
 from projectapp.overview_dialog import open_overview_dialog
 from projectapp.overview_pdf import OverviewPdfError, render_pdf
-from projectapp.reference_search import search_references
+from projectapp.reference_search import ReferenceHit, find_hit, search_references
 from projectapp.reference_search_dialog import open_reference_search_dialog
 from projectapp.forms import (
     MEMBER_TABLE_CSS,
@@ -611,6 +611,9 @@ class MainView:
         )
         self.pending_origin: tuple[str, str] | None = (
             None  # (元, 開く先)。開くのが確認で取りやめになったら、次の切り替えでは使わない
+        )
+        self.pending_hit: ReferenceHit | None = (
+            None  # 詳細検索から開くとき、開いたあとに選ぶタスク。pending_origin と同じく 1 回だけ使う
         )
         self.path: Path | None = None
         self.digest: str | None = (
@@ -1187,6 +1190,7 @@ class MainView:
         """別のプロジェクトに切り替える(開いたとき・新規作成のとき)。保存済みの状態から始める。"""
         self.drop_staged_notes()  # 保存しなかった取り込みのメモは、ここで捨てる
         pending, self.pending_origin = self.pending_origin, None
+        hit, self.pending_hit = self.pending_hit, None
         self.origin = (
             pending[0]
             if pending is not None and path is not None and path.stem == pending[1]
@@ -1207,12 +1211,22 @@ class MainView:
         self.gantt.set_project(self.project)
         self.gantt.reset_filter()
         self.gantt.scroll_on_open()  # 別のプロジェクトは、先頭に戻してから今日の位置へ(編集後の再描画では動かさない)
+        if hit is not None and path is not None and path.stem == hit.ref_project:
+            self.show_hit(hit)
         for name in missing_references(project, self.reference_resolver, clock.now()):
             ui.notify(f"参照先のプロジェクトが見つかりません: {name}", type="warning")
         if stale := self.stale_references():
             open_stale_snapshot_dialog(
                 stale, "続ける", self.refresh_stale_snapshots, lambda: None
             )
+
+    def show_hit(self, hit: ReferenceHit) -> None:
+        """詳細検索で見つけたタスクを選んで見せる。検索のあとに消えていれば、通知だけする。"""
+        task_id = find_hit(self.project, hit)
+        if task_id is None:
+            ui.notify(f"「{hit.task_name}」が見つかりません", type="warning")
+            return
+        self.gantt.show_found_task(task_id)
 
     def open_project_folder(self) -> None:
         """プロジェクトの格納フォルダを、ファイラで開く。開けなければ通知する。"""
@@ -2953,8 +2967,8 @@ class MainView:
         ui.notify(f"「{task.name}」のスナップショットを更新しました")
         return True
 
-    def open_reference(self, task_id: str) -> None:
-        """参照先のプロジェクトへ切り替える。スナップショットが古ければ先に更新の確認を出す(更新すると未保存になるので、続けて保存の確認が出る)。"""
+    def open_reference(self, task_id: str, hit: ReferenceHit | None = None) -> None:
+        """参照先のプロジェクトへ切り替える(hit は、開いたあとに選ぶタスク)。スナップショットが古ければ先に更新の確認を出す(更新すると未保存になるので、続けて保存の確認が出る)。"""
         task = self.project.task_map().get(task_id)
         if task is None or task.kind is not TaskKind.REFERENCE:
             return
@@ -2970,16 +2984,16 @@ class MainView:
 
             def update_then_open() -> None:
                 self.refresh_snapshot(task)
-                self.go_to_reference(name)
+                self.go_to_reference(name, hit)
 
             open_stale_reference_dialog(
-                name, update_then_open, lambda: self.go_to_reference(name)
+                name, update_then_open, lambda: self.go_to_reference(name, hit)
             )
             return
-        self.go_to_reference(name)
+        self.go_to_reference(name, hit)
 
     def open_reference_search(self, query: str) -> None:
-        """詳細検索(要望 120)。参照先の中のタスク名で探し、行を押すとその参照行の参照先を開く。"""
+        """詳細検索(要望 120)。参照先の中のタスク名で探し、行を押すと参照先を開いてそのタスクを選ぶ。"""
         if not any(t.kind is TaskKind.REFERENCE for t in self.project.all_tasks()):
             ui.notify("プロジェクト参照の行がありません", type="info")
             return
@@ -2987,13 +3001,14 @@ class MainView:
             query,
             lambda text: search_references(self.project, self.reference_resolver, text),
             self.project.reference_mode is ReferenceMode.SNAPSHOT,
-            lambda hit: self.open_reference(hit.row_id),
+            lambda hit: self.open_reference(hit.row_id, hit),
         )
 
-    def go_to_reference(self, name: str) -> None:
+    def go_to_reference(self, name: str, hit: ReferenceHit | None = None) -> None:
         """参照先を開く。開けたら、元のプロジェクトへ戻るリンクを出す。"""
         current = self.current_name()
         self.pending_origin = (current, name) if current else None
+        self.pending_hit = hit
         self.request_open(name)
 
     def return_to_origin(self) -> None:

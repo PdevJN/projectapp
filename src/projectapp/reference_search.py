@@ -19,6 +19,8 @@ class ReferenceHit:
     task_name: str  # 参照先の中で見つかったタスクの名前
     status: Status  # そのタスクの状態
     kind: TaskKind  # そのタスクの種類
+    task_id: str  # そのタスクの id
+    position: int  # 参照先での並び順(id のない古いファイルで、同じ名前を見分ける)
 
 
 @dataclass(frozen=True)
@@ -52,7 +54,7 @@ def search_references(
             if row.ref_project not in unreadable:
                 unreadable.append(row.ref_project)
             continue
-        for task in target.all_tasks():
+        for position, task in enumerate(target.all_tasks()):
             if needle not in task.name.casefold():
                 continue
             if len(hits) >= limit:
@@ -60,7 +62,25 @@ def search_references(
                 continue
             hits.append(
                 ReferenceHit(
-                    row.id, row.name, row.ref_project, task.name, task.status, task.kind
+                    row.id,
+                    row.name,
+                    row.ref_project,
+                    task.name,
+                    task.status,
+                    task.kind,
+                    task.id,
+                    position,
                 )
             )
     return ReferenceSearch(hits, more, unreadable)
+
+
+def find_hit(project: Project, hit: ReferenceHit) -> str | None:
+    """開いた参照先の中の、見つけたタスクの id。id のない古いファイルは読むたびに id が変わるので、
+    id で見つからなければ、同じ並び順にある同じ名前のタスクとする。どちらもなければ None。"""
+    tasks = project.all_tasks()
+    if any(task.id == hit.task_id for task in tasks):
+        return hit.task_id
+    if hit.position < len(tasks) and tasks[hit.position].name == hit.task_name:
+        return tasks[hit.position].id
+    return None
